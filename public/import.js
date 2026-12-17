@@ -144,7 +144,7 @@ const calendarImport = (() => {
         swapDate = parseDate(cell(cells, "swapDate"));
         if (!swapDate) errors.push("troca sem o dia de reposição");
       }
-      const affectsSchoolDay = !config.alwaysNonSchoolDay && !config.swap && !config.informational && ["sim", "s", "1", "x"].includes(normalize(cell(cells, "affectsSchoolDay")));
+      const affectsSchoolDay = !config.alwaysNonSchoolDay && !config.swap && !config.informational && !options.boundaryTypes.includes(type) && ["sim", "s", "1", "x"].includes(normalize(cell(cells, "affectsSchoolDay")));
 
       const event = { type, title, start, end, campus, course: course || "", semester, affectsSchoolDay, swapDate };
       const key = `${type}|${start}|${campus}|${normalize(title)}`;

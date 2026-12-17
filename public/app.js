@@ -358,12 +358,15 @@ function renderAnnual() {
   const events = selectedCampusEvents();
   document.getElementById("months").innerHTML = getAcademicMonths()
     .map((month) => {
-      const monthEvents = events.filter((event) => {
-        const start = new Date(`${event.start}T00:00:00`);
-        return start.getFullYear() === month.year && start.getMonth() === month.month;
+      const key = `${month.year}-${String(month.month + 1).padStart(2, "0")}`;
+      // Cada evento entra no mês em que começa; Início/Fim de aulas em período entra também no mês do fim.
+      const monthEvents = events.flatMap((event) => {
+        const items = event.start.slice(0, 7) === key ? [{ event, date: event.start }] : [];
+        if (calendarRules.isBoundary(event) && event.end !== event.start && event.end.slice(0, 7) === key) items.push({ event, date: event.end });
+        return items;
       });
       const eventHtml = monthEvents
-        .map((event) => `<div class="event ${escapeHtml(event.scope.toLowerCase())}" style="background:${escapeHtml(event.color)}">${escapeHtml(eventTitle(event))}<small>${escapeHtml(event.type)}</small></div>`)
+        .map(({ event, date }) => `<div class="event ${escapeHtml(event.scope.toLowerCase())}" style="background:${escapeHtml(event.color)}">${escapeHtml(eventTitle(event, { date }))}<small>${escapeHtml(event.type)}</small></div>`)
         .join("");
       return `<article class="month"><strong>${month.short} ${month.year}</strong>${eventHtml || '<p class="empty">Sem eventos</p>'}</article>`;
     })
@@ -384,7 +387,9 @@ function renderMonthly() {
   const inMonth = (date) => date >= monthStart && date <= monthEnd;
   // Eventos que tocam o mês, inclusive os que começaram antes, e trocas com reposição no mês.
   const monthEvents = selectedCampusEvents().filter(
-    (event) => (event.start <= monthEnd && event.end >= monthStart) || (event.swapDate && inMonth(event.swapDate)),
+    (event) =>
+      (calendarRules.isBoundary(event) ? calendarRules.shownDates(event).some(inMonth) : event.start <= monthEnd && event.end >= monthStart) ||
+      (event.swapDate && inMonth(event.swapDate)),
   );
 
   ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].forEach((day) => cells.push(`<div class="weekday">${day}</div>`));
@@ -396,7 +401,7 @@ function renderMonthly() {
       continue;
     }
     const eventsHtml = [
-      ...monthEvents.filter((event) => iso >= event.start && iso <= event.end).map((event) => eventMarkup(event)),
+      ...monthEvents.filter((event) => calendarRules.isShownOn(event, iso)).map((event) => eventMarkup(event, { date: iso })),
       ...monthEvents.filter((event) => event.swapDate === iso).map((event) => eventMarkup(event, { replacement: true })),
     ].join("");
     const tecnico = tecnicoDates.has(iso);
@@ -417,12 +422,16 @@ function renderMonthly() {
   renderMonthTotals(monthEvents);
 }
 
-function eventTitle(event, { replacement = false } = {}) {
+function eventTitle(event, { replacement = false, date = null } = {}) {
+  // Início/Fim de aulas em período: diz se aquele dia é o início ou o fim.
+  if (calendarRules.isBoundary(event) && event.start !== event.end && date) {
+    return `${event.title} (${date === event.start ? "início" : "fim"})`;
+  }
   if (!event.swapDate) return event.title;
   return replacement ? `${event.title} (reposição de ${formatDate(event.start)})` : `${event.title} → ${formatDate(event.swapDate)}`;
 }
 
-function eventMarkup(event, { replacement = false } = {}) {
+function eventMarkup(event, { replacement = false, date = null } = {}) {
   const editable = canEditEvent(event);
   const draggable = editable ? 'draggable="true"' : "";
   const actionButtons = editable
@@ -433,7 +442,7 @@ function eventMarkup(event, { replacement = false } = {}) {
     : "";
   const origin = event.scope === "REITORIA" ? `Reitoria${event.campus ? ` · ${event.campus}` : ""}` : event.campus || "Campus";
   return `<div class="event ${escapeHtml(event.scope.toLowerCase())}" ${draggable} data-event-id="${escapeHtml(event.id)}" style="background:${escapeHtml(event.color)}">
-    <span>${escapeHtml(eventTitle(event, { replacement }))}</span>${actionButtons}<small>${escapeHtml(origin)}</small>
+    <span>${escapeHtml(eventTitle(event, { replacement, date }))}</span>${actionButtons}<small>${escapeHtml(origin)}</small>
   </div>`;
 }
 
@@ -1838,10 +1847,13 @@ function updateDateMode() {
 }
 
 // Sugere o 2º semestre para datas posteriores ao fim do 1º semestre já cadastrado.
+// Um 1º semestre com uma data só (o início, cadastrado como dia único) ainda não tem fim:
+// a próxima data é o fim dele, não o início do 2º.
 function guessSemester(date) {
   const firstSemesterEnds = Object.keys(courseRules)
-    .map((course) => getSemesterBoundaries(course, 1).end)
-    .filter(Boolean)
+    .map((course) => getSemesterBoundaries(course, 1))
+    .filter((bounds) => bounds.start && bounds.end && bounds.start !== bounds.end)
+    .map((bounds) => bounds.end)
     .sort();
   return firstSemesterEnds.length && date > firstSemesterEnds[firstSemesterEnds.length - 1] ? 2 : 1;
 }
@@ -1854,10 +1866,12 @@ function updateSchoolDayCheckbox() {
   const disabled = Boolean(eventTypes[type]?.alwaysNonSchoolDay);
   checkbox.disabled = disabled;
   const informational = Boolean(eventTypes[type]?.informational);
-  if (disabled || swap || informational) checkbox.checked = false;
+  const boundary = boundaryTypes.includes(type);
+  if (disabled || swap || informational || boundary) checkbox.checked = false;
   // Troca: um dia deixa de ser letivo e outro passa a ser; não há período nem marcação manual.
   // Tipos informativos (prazos, atividades, ajuste de horário) não mexem na contagem.
-  document.getElementById("eventAffectsSchoolDayField").hidden = swap || informational;
+  // Início/Fim de aulas já define o semestre: os dias letivos saem dos dias da semana de cada curso.
+  document.getElementById("eventAffectsSchoolDayField").hidden = swap || informational || boundary;
   document.getElementById("eventDateModeField").hidden = swap;
   document.getElementById("eventSwapField").hidden = !swap;
   document.getElementById("eventSwapDate").required = swap;

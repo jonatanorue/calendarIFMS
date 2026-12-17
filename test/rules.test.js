@@ -155,3 +155,41 @@ test("tipos informativos (prazos, atividades, ajuste de horário) não alteram a
   assert.equal(rules.countCourseSchoolDays([...tecnico1, ...informational.map((event) => ({ ...event, affectsSchoolDay: false }))], "Técnico", 1).total, 100);
   for (const type of ["Ajuste de horário", "Prazo ou atividade", "Atividade do campus"]) assert.equal(rules.eventTypes[type].informational, true);
 });
+
+test("início/fim de aulas cadastrado como período não soma sábados e domingos, mesmo marcado como dia letivo", () => {
+  const type = rules.courseRules.Técnico.boundaryType;
+  const period = { type, title: "Aulas", start: "2027-02-08", end: endFor("Técnico", "2027-02-08"), course: "", semester: 1 };
+  assert.equal(rules.countCourseSchoolDays([period], "Técnico", 1).total, 100);
+  const marked = rules.countCourseSchoolDays([{ ...period, affectsSchoolDay: true }], "Técnico", 1);
+  assert.equal(marked.total, 100, "dados antigos com a marcação continuam com 100 dias");
+  assert.equal([...marked.dates].some((date) => [0, 6].includes(rules.weekday(date))), false);
+  assert.equal(rules.canCountAsSchoolDay(type), false);
+  assert.equal(rules.canCountAsSchoolDay("Sábado Letivo"), true);
+  assert.deepEqual(rules.reviewWarnings([{ ...period, affectsSchoolDay: true }]).filter((warning) => warning.startsWith("Técnico 1")), []);
+});
+
+test("início e fim de aulas como dois dias únicos preenchem os dias letivos entre eles", () => {
+  assert.equal(rules.countCourseSchoolDays(tecnico1, "Técnico", 1).total, 100);
+  assert.equal(rules.countCourseSchoolDays([{ ...tecnico1[0] }, { ...tecnico1[1], semester: 2 }], "Técnico", 1).total, 1, "fim no 2º semestre deixa o 1º com um dia");
+});
+
+test("início/fim de aulas em período aparece só no primeiro e no último dia", () => {
+  for (const course of Object.keys(rules.courseRules)) {
+    const period = { type: rules.courseRules[course].boundaryType, title: "Aulas", start: "2027-02-08", end: "2027-06-30", semester: 1 };
+    assert.deepEqual(rules.shownDates(period), ["2027-02-08", "2027-06-30"]);
+    assert.equal(rules.isShownOn(period, "2027-03-10"), false);
+    assert.equal(rules.isShownOn(period, "2027-06-30"), true);
+  }
+  const recess = { type: "Recesso", title: "Recesso", start: "2027-07-12", end: "2027-07-16" };
+  assert.equal(rules.isShownOn(recess, "2027-07-14"), true, "outros períodos continuam marcados em todos os dias");
+});
+
+test("Graduação: período de aulas marcado como dia letivo não vira domingo letivo", () => {
+  const type = rules.courseRules.Graduação.boundaryType;
+  const period = { type, title: "Aulas", start: "2027-02-08", end: endFor("Graduação", "2027-02-08"), course: "", semester: 1, affectsSchoolDay: true };
+  const result = rules.countCourseSchoolDays([period], "Graduação", 1);
+  assert.equal(result.total, 100);
+  assert.equal([...result.dates].some((date) => rules.weekday(date) === 0), false);
+  assert.equal(result.dates.has("2027-02-13"), true, "sábado continua letivo na Graduação");
+  assert.equal(rules.canCountAsSchoolDay(type), false);
+});

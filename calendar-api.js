@@ -115,7 +115,7 @@ function validateEventInput(body, year, user) {
     scope: config.scope,
     course,
     semester: rules.boundaryTypes.includes(type) ? (Number(body.semester) === 2 ? 2 : 1) : null,
-    affectsSchoolDay: config.alwaysNonSchoolDay || config.swap || config.informational ? false : Boolean(body.affectsSchoolDay),
+    affectsSchoolDay: rules.canCountAsSchoolDay(type) && Boolean(body.affectsSchoolDay),
     campus,
     swapDate,
   };

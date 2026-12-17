@@ -52,7 +52,12 @@ async function showYear() {
     "Para acompanhar no celular, baixe o arquivo .ics e importe no Google Agenda ou no calendário do seu aparelho.";
   document.getElementById("publicMonths").innerHTML = months(data.calendar)
     .map(({ year, month, key }) => {
-      const monthEvents = data.events.filter((event) => event.start.slice(0, 7) <= key && event.end.slice(0, 7) >= key);
+      // Início/Fim de aulas em período aparece só nos meses do início e do fim.
+      const monthEvents = data.events.filter((event) =>
+        calendarRules.isBoundary(event)
+          ? calendarRules.shownDates(event).some((date) => date.slice(0, 7) === key)
+          : event.start.slice(0, 7) <= key && event.end.slice(0, 7) >= key,
+      );
       const items = monthEvents
         .map((event) => `<div class="event" style="background:${eventTypes[event.type]?.color || "#e5e7eb"}">${escapeHtml(event.title)}<small>${escapeHtml(eventDates(event))}${event.campus ? ` · ${escapeHtml(event.campus)}` : ""}</small></div>`)
         .join("");

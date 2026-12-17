@@ -96,6 +96,12 @@ function entriesOf(events) {
       entries.push({ date: event.swapDate, label: `${day(event.swapDate)}.`, text: `Reposição: ${withCourse(event)} (aulas de ${dayMonth(event.start)}).` });
       return;
     }
+    // Início/Fim de aulas em período vira duas linhas: uma no início e outra no fim.
+    if (calendarRules.isBoundary(event) && event.end !== event.start) {
+      entries.push({ date: event.start, label: `${day(event.start)}.`, text: `${withCourse(event)} (início)` });
+      entries.push({ date: event.end, label: `${day(event.end)}.`, text: `${withCourse(event)} (término)` });
+      return;
+    }
     let label = `${day(event.start)}.`;
     if (event.end !== event.start) {
       label = event.start.slice(0, 7) === event.end.slice(0, 7) ? `${day(event.start)} a ${day(event.end)}.` : `${dayMonth(event.start)} a ${dayMonth(event.end)}.`;
@@ -163,7 +169,7 @@ function dayCategory(isoDate, model) {
   const found = new Set();
   model.events.forEach((event) => {
     if (event.swapDate === isoDate) found.add(calendarRules.weekday(isoDate) === 6 ? "sabado" : "ajuste");
-    if (isoDate < event.start || isoDate > event.end) return;
+    if (!calendarRules.isShownOn(event, isoDate)) return;
     if (event.swapDate) found.add("nao-letivo");
     else if (categoryByType[event.type]) found.add(categoryByType[event.type]);
   });
@@ -181,6 +187,12 @@ function miniNotes(month, model) {
       if (event.swapDate) {
         if (event.start >= month.first && event.start <= month.last) notes.push({ date: event.start, text: `${event.title} (reposição ${dayMonth(event.swapDate)})` });
         if (event.swapDate >= month.first && event.swapDate <= month.last) notes.push({ date: event.swapDate, text: `Reposição de ${dayMonth(event.start)}` });
+        return notes;
+      }
+      if (calendarRules.isBoundary(event) && event.end !== event.start) {
+        [event.start, event.end]
+          .filter((date) => date >= month.first && date <= month.last)
+          .forEach((date) => notes.push({ date, text: `${withCourse(event)} (${date === event.start ? "início" : "término"})` }));
         return notes;
       }
       if (noteCategories.has(categoryByType[event.type]) && event.start >= month.first && event.start <= month.last) {

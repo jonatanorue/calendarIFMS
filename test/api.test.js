@@ -293,6 +293,9 @@ test("tipos informativos e títulos longos, como no calendário oficial", async 
   const created = await as.reitoria("POST", "/api/years/2030-02-01/events", { type: "Prazo ou atividade", title, start: "2030-02-10", end: "2030-02-10", affectsSchoolDay: true });
   assert.equal(created.status, 200);
   assert.equal(created.data.year.events[0].affectsSchoolDay, false, "prazo nunca conta como dia letivo");
+  const boundary = await as.reitoria("POST", "/api/years/2030-02-01/events", { type: "Início/Fim de aulas Técnicas", title: "Aulas", start: "2030-02-11", end: "2030-02-22", semester: 1, affectsSchoolDay: true });
+  assert.equal(boundary.status, 200);
+  assert.equal(boundary.data.year.events.find((event) => event.title === "Aulas").affectsSchoolDay, false, "início/fim de aulas nunca soma o período inteiro");
   assert.equal((await as.reitoria("POST", "/api/years/2030-02-01/events", { type: "Prazo ou atividade", title: "x".repeat(201), start: "2030-02-10", end: "2030-02-10" })).status, 400);
   const recess = await as.reitoria("POST", "/api/years/2030-02-01/events", { type: "Recesso institucional", title: "Carnaval - Recesso", start: "2030-03-06", end: "2030-03-06" });
   assert.equal(recess.status, 200, "a Reitoria lança recesso na base");

@@ -92,6 +92,35 @@ const calendarRules = (() => {
     return Boolean(eventTypes[event.type]?.swap && event.swapDate);
   }
 
+  // Início/Fim de aulas cadastrado como período aparece só no primeiro e no último dia:
+  // os dias entre eles são letivos ou não conforme a regra de cada curso, não pelo evento.
+  function isBoundary(event) {
+    return boundaryTypes.includes(event.type);
+  }
+
+  // Dias em que o evento é mostrado no calendário (a reposição de uma troca é tratada à parte).
+  function shownDates(event) {
+    if (isBoundary(event)) return event.start === event.end ? [event.start] : [event.start, event.end];
+    return dateRange(event.start, event.end);
+  }
+
+  function isShownOn(event, isoDate) {
+    if (isBoundary(event)) return isoDate === event.start || isoDate === event.end;
+    return isoDate >= event.start && isoDate <= event.end;
+  }
+
+  // Tipos em que "Conta como dia letivo" pode ser marcado. Início/Fim de aulas fica de fora:
+  // ele só delimita o semestre, e marcá-lo somaria todos os dias do período, fins de semana inclusive.
+  function canCountAsSchoolDay(type) {
+    const config = eventTypes[type];
+    return Boolean(config && !config.alwaysNonSchoolDay && !config.swap && !config.informational && !boundaryTypes.includes(type));
+  }
+
+  // Eventos que acrescentam dias letivos; ignora a marcação em tipos que não a aceitam (dados antigos).
+  function addsSchoolDays(event) {
+    return Boolean(event.affectsSchoolDay && !isSwap(event) && canCountAsSchoolDay(event.type));
+  }
+
   // Dias letivos de um curso em um semestre: dias permitidos entre o início e o fim das aulas
   // daquele semestre, menos os eventos que bloqueiam, mais os que contam como dia letivo e,
   // por último, as trocas (o dia original sai e o dia de reposição entra).
@@ -122,7 +151,7 @@ const calendarRules = (() => {
       .filter((event) => !event.affectsSchoolDay && blockingTypes.includes(event.type) && appliesToCourse(event, course))
       .forEach((event) => dateRange(event.start, event.end).forEach((date) => remove(date, event)));
     events
-      .filter((event) => !isSwap(event) && event.affectsSchoolDay && appliesToCourse(event, course))
+      .filter((event) => addsSchoolDays(event) && appliesToCourse(event, course))
       .forEach((event) => dateRange(event.start, event.end).forEach((date) => add(date, event)));
     events
       .filter((event) => isSwap(event) && appliesToCourse(event, course))
@@ -175,7 +204,7 @@ const calendarRules = (() => {
         });
         return;
       }
-      if (event.affectsSchoolDay) {
+      if (addsSchoolDays(event)) {
         const changed = counts.some((item) => courses.includes(item.course) && item.added.some((entry) => entry.event === event));
         if (!changed) warnings.push(`"${event.title}" (${formatShort(event.start)}) está marcado como dia letivo, mas não altera a contagem (fora dos semestres ou já era letivo).`);
       }
@@ -255,6 +284,10 @@ const calendarRules = (() => {
     editableStatuses,
     renamedTypes,
     isSwap,
+    isBoundary,
+    shownDates,
+    isShownOn,
+    canCountAsSchoolDay,
     weekday,
     dateRange,
     addDays,
