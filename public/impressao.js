@@ -52,10 +52,11 @@ async function loadData() {
   const query = campus ? `?campus=${encodeURIComponent(campus)}` : "";
   const own = await fetch(`/api/years/${encodeURIComponent(yearId)}`);
   if (own.ok) return { ...(await own.json()).year, source: "sistema" };
-  // Sem login (ou sem acesso): só o calendário final publicado.
+  // Sem login (ou sem acesso): só os campi já publicados pela Ascom.
   const published = await fetch(`/api/public/years/${encodeURIComponent(yearId)}${query}`);
-  if (!published.ok) throw new Error("Calendário não encontrado. Entre no sistema ou escolha um calendário final já publicado.");
-  return { ...(await published.json()), finalPublished: true, source: "publico" };
+  if (!published.ok) throw new Error("Calendário não encontrado. Entre no sistema ou escolha um calendário já publicado.");
+  const data = await published.json();
+  return { ...data, finalPublished: true, campusStatus: Object.fromEntries((data.campuses || []).map((item) => [item, { status: "Publicado" }])), source: "publico" };
 }
 
 // O 2º semestre começa no início das aulas do Técnico (ou da Graduação), incluindo o
@@ -312,7 +313,8 @@ async function start() {
   paginate(listBlocks(model), model, false);
   paginate(gridBlocks(model), model, true);
   const pages = document.querySelectorAll(".page").length;
-  const draft = data.finalPublished ? "" : " Atenção: este calendário ainda não foi publicado como final.";
+  const published = campus ? data.campusStatus?.[campus]?.status === "Publicado" : data.finalPublished;
+  const draft = published ? "" : " Atenção: este calendário ainda não foi publicado.";
   status.textContent = `${campus ? `Campus ${campus}` : "Base (todos os campi)"} · ${events.length} evento(s) · ${pages} folha(s).${draft}`;
   const button = document.getElementById("printButton");
   button.disabled = false;

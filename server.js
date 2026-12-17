@@ -7,6 +7,7 @@ const db = require("./db");
 const { verifyGoogleIdToken } = require("./google-auth");
 const { handleCalendarApi, handlePublicApi } = require("./calendar-api");
 const { storageCheck } = require("./storage");
+const { deliverPending, mailTransport } = require("./notifications");
 
 const port = Number(process.env.PORT || 3001);
 const publicDir = path.join(__dirname, "public");
@@ -22,7 +23,7 @@ const sessionMaxAgeSeconds = 8 * 60 * 60;
 const auditRetentionDays = Math.max(0, Number(process.env.AUDIT_RETENTION_DAYS) || 0);
 // O prefixo __Host- impede que subdomínios definam ou sobrescrevam o cookie (exige Secure).
 const sessionCookie = cookieSecure ? "__Host-calendar_session" : "calendar_session";
-const roles = ["REITORIA", "CAMPUS", "ADMIN"];
+const roles = ["REITORIA", "CAMPUS", "ADMIN", "ASCOM", "RELATOR"];
 const institutionalEmailPattern = /^[a-z0-9._%+-]+@ifms\.edu\.br$/;
 
 if (process.env.DEV_LOGIN === "1" && isProduction) {
@@ -143,6 +144,11 @@ function startSession(res, email) {
     sendJson(res, 403, { error: `O e-mail ${email} não tem autorização para acessar o sistema. Procure a TI.` });
     return;
   }
+  if (user.role === "RELATOR" && !(user.accessUntil >= db.today())) {
+    const until = user.accessUntil ? ` em ${user.accessUntil.split("-").reverse().join("/")}` : "";
+    sendJson(res, 403, { error: `Seu acesso de relator terminou${until}. Se precisar de mais prazo, fale com a Reitoria.` });
+    return;
+  }
   const token = db.createSession(user.email, sessionMaxAgeSeconds);
   sendJson(res, 200, user, { "Set-Cookie": sessionCookieHeader(token, sessionMaxAgeSeconds) });
 }
@@ -151,13 +157,15 @@ function validateUserInput(body) {
   const email = String(body.email || "").trim().toLowerCase();
   const role = String(body.role || "");
   const campus = role === "CAMPUS" ? String(body.campus || "") : null;
+  const accessUntil = role === "RELATOR" ? String(body.accessUntil || "") : null;
   if (!institutionalEmailPattern.test(email)) return { error: "Informe um e-mail válido do domínio @ifms.edu.br." };
   if (!roles.includes(role)) return { error: "Perfil inválido." };
   if (role === "CAMPUS" && !campuses.includes(campus)) return { error: "Selecione o campus que o usuário irá gerenciar." };
-  return { value: { email, role, campus } };
+  if (role === "RELATOR" && !/^\d{4}-\d{2}-\d{2}$/.test(accessUntil)) return { error: "Informe até quando o relator terá acesso." };
+  return { value: { email, role, campus, accessUntil } };
 }
 
-const roleLabels = { REITORIA: "Reitoria", CAMPUS: "Campus", ADMIN: "Administrador (TI)" };
+const roleLabels = { REITORIA: "Reitoria", CAMPUS: "Campus", ADMIN: "Administrador (TI)", ASCOM: "Ascom", RELATOR: "Relator (conselho)" };
 
 function userLabel(user) {
   return `${user.email} · ${roleLabels[user.role]}${user.campus ? ` (${user.campus})` : ""}`;
@@ -279,6 +287,10 @@ async function handleApi(req, res, url) {
     if (user.role !== "ADMIN") return sendJson(res, 403, { error: "Acesso restrito ao administrador." });
     if (route === "GET /api/admin/status") {
       sendJson(res, 200, { database: db.databaseInfo(), storage: storageCheck(db.databasePath) });
+      return;
+    }
+    if (route === "GET /api/admin/notifications") {
+      sendJson(res, 200, { transport: mailTransport, messages: db.listNotifications() });
       return;
     }
     if (route === "GET /api/admin/backup") {
@@ -411,6 +423,9 @@ server.listen(port, () => {
   console.log(`Calendar IFMS prototype running at http://localhost:${port}`);
   if (!googleClientId) console.warn("GOOGLE_CLIENT_ID não definido: o login com Google ficará indisponível.");
   if (devLogin) console.warn("DEV_LOGIN=1: login sem Google habilitado. Use apenas em desenvolvimento.");
+  // E-mails que ficaram na caixa de saída (ex.: servidor reiniciado antes de enviar).
+  if (mailTransport) deliverPending().catch((error) => console.warn(`Envio de e-mails: ${error.message}`));
+  else console.log("MAIL_TRANSPORT não definido: os avisos por e-mail ficam na caixa de saída, sem envio.");
   if (auditRetentionDays) {
     const runPurge = () => {
       const removed = db.purgeAudit(auditRetentionDays);

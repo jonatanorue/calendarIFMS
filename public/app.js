@@ -28,6 +28,15 @@ const roles = {
     label: "Campus",
     permissions: ["campus-events", "submit-calendar", "import-events"],
   },
+  // Relator do COEPE ou do CONSUP: vê todos os campi e aprova ou pede correção, sem editar.
+  RELATOR: {
+    label: "Relator (conselho)",
+    permissions: ["view-all-campi", "council-review"],
+  },
+  ASCOM: {
+    label: "Ascom",
+    permissions: ["view-all-campi", "publish-campus"],
+  },
   ADMIN: {
     label: "Administrador (TI)",
     permissions: [
@@ -42,6 +51,8 @@ const roles = {
       "view-audit",
       "manage-admin",
       "import-events",
+      "council-review",
+      "publish-campus",
     ],
   },
 };
@@ -128,8 +139,40 @@ function campusCanEdit(campus) {
 function canEditEvent(event) {
   if (isFinalPublished()) return false;
   if (event.scope === "REITORIA") return can("reitoria-events") && !year().basePublished;
-  if (can("edit-any-event")) return true;
+  if (can("edit-any-event")) {
+    // Com os conselhos, a Ascom ou publicado, nem a Reitoria altera o calendário do campus.
+    const status = year().campusStatus[event.campus]?.status;
+    return !status || editableStatuses.includes(status) || status === flow.statuses.REITORIA.label;
+  }
   return event.campus === state.userCampus && campusCanEdit(state.userCampus);
+}
+
+// --- Fluxo do calendário (etapas em /workflow.js) ---
+const flow = calendarWorkflow;
+
+function statusKey(campus) {
+  return flow.keyOf(year().campusStatus[campus]?.status);
+}
+
+function deadlineLabel(deadline) {
+  return flow.deadlineText(deadline, year().today);
+}
+
+// Classe da etiqueta: com o campus para corrigir, publicado, atrasado ou em andamento.
+function deadlineClass(deadline) {
+  const days = flow.daysLeft(deadline, year().today);
+  if (days === null) return "";
+  return days < 0 ? "late" : days <= 2 ? "soon" : "";
+}
+
+function anyCampusPublished() {
+  return campuses.some((campus) => statusKey(campus) === "PUBLISHED");
+}
+
+// Conselho em que o usuário é o relator (no ano aberto), se houver.
+function relatorCouncil() {
+  if (state.role !== "RELATOR") return null;
+  return Object.keys(flow.councils).find((council) => year().councils?.[council]?.relatorEmail === currentUser.email) || null;
 }
 
 function selectedCampusEvents() {
@@ -194,14 +237,18 @@ function render() {
   renderEvents();
   renderReviewWarnings();
   document.querySelector('[data-action="open-holidays"]').hidden = !can("reitoria-events") || year().basePublished;
-  document.getElementById("publicLinkNotice").hidden = !isFinalPublished();
+  document.getElementById("publicLinkNotice").hidden = !anyCampusPublished();
+  const submitButton = document.getElementById("submitButton");
+  const ownKey = state.role === "CAMPUS" ? statusKey(state.userCampus) : null;
+  const council = ownKey && flow.statuses[ownKey].council;
+  submitButton.textContent = council ? `Reenviar ao relator do ${council}` : "Enviar à Reitoria";
   document.getElementById("publicLink").href = `/publico?ano=${encodeURIComponent(year().id)}`;
   const publishButton = document.querySelector('[data-action="publish-base"]');
   publishButton.disabled = year().basePublished;
   publishButton.textContent = year().basePublished ? "Base publicada" : "Publicar base";
   document.querySelector('[data-action="open-reitoria-event"]').textContent = year().basePublished ? "Incluir feriado municipal" : "Incluir evento da Reitoria";
   const calendarStatus = document.getElementById("calendarStatus");
-  calendarStatus.textContent = isFinalPublished() ? "Calendário final publicado" : year().basePublished ? "Base publicada" : "Base em edição";
+  calendarStatus.textContent = isFinalPublished() ? "Todos os campi publicados" : year().basePublished ? "Base publicada" : "Base em edição";
   calendarStatus.className = `tag ${year().basePublished ? "approved" : "pending"}`;
 }
 
@@ -228,26 +275,45 @@ function renderEmptyState() {
 function renderNotice() {
   const notice = document.getElementById("calendarNotice");
   const item = state.role === "CAMPUS" ? year().campusStatus[state.userCampus] : null;
+  const key = item ? flow.keyOf(item.status) : null;
+  const due = item?.deadline ? ` Prazo: ${deadlineLabel(item.deadline)}.` : "";
   let text = "";
   let tone = "";
-  if (isFinalPublished()) {
-    text = `Calendário final ${academicYearLabel()} publicado. Os eventos estão travados para edição.`;
-    tone = "success";
-  } else if (item?.status === "Rejeitado") {
-    text = `Calendário rejeitado pela Reitoria: "${item.reason}". Faça os ajustes e envie novamente.`;
-    tone = "warning";
-  } else if (item && !year().basePublished) {
+  if (item && !year().basePublished) {
     text = "Aguardando a Reitoria publicar o calendário base para incluir os eventos do campus.";
-  } else if (item?.status === "Pendente") {
-    text = `Calendário enviado em ${item.submittedAt}. Aguardando a análise da Reitoria.`;
-  } else if (item?.status === "Aprovado") {
-    text = "Calendário do campus aprovado pela Reitoria.";
+  } else if (key === "EDITING") {
+    text = `Monte o calendário do campus e envie à Reitoria.${due}`;
+    tone = deadlineClass(item.deadline) ? "warning" : "";
+  } else if (key === "RETURNED") {
+    text = `Calendário devolvido pela Reitoria: "${item.reason}". Faça os ajustes e envie novamente.${due}`;
+    tone = "warning";
+  } else if (key === "COEPE_FIX" || key === "CONSUP_FIX") {
+    const council = flow.statuses[key].council;
+    text = `O relator do ${council} pediu correções: "${item.reason}". Corrija e reenvie: o calendário volta direto ao relator.${due}`;
+    tone = "warning";
+  } else if (key === "PUBLISHED") {
+    text = `Calendário ${academicYearLabel()} do campus publicado pela Ascom.`;
     tone = "success";
-  } else if (item?.reason) {
-    text = item.reason;
-  } else if (!item && year().basePublished) {
-    text = "Calendário base publicado: os eventos da Reitoria não podem mais ser alterados. Feriados municipais ainda podem ser incluídos para cada campus.";
-  } else if (!item && can("publish-base")) {
+  } else if (item) {
+    text = `Calendário enviado. Etapa atual: ${item.status} (${flow.sectorOf(item.status)}).${due}`;
+  } else if (state.role === "RELATOR") {
+    const council = relatorCouncil();
+    const review = council && year().councils[council];
+    const waiting = council ? campuses.filter((campus) => statusKey(campus) === flow.councils[council].review).length : 0;
+    text = council
+      ? `Você é relator(a) do ${council}. ${waiting} campus(i) aguardam sua análise na tela Fluxo. Prazo: ${deadlineLabel(review.deadline)}.`
+      : "Nenhum calendário aguarda sua análise neste ano letivo.";
+    tone = waiting ? "warning" : "";
+  } else if (state.role === "ASCOM") {
+    const waiting = campuses.filter((campus) => statusKey(campus) === "ASCOM").length;
+    text = waiting ? `${waiting} calendário(s) aprovado(s) aguardam publicação na tela Fluxo.` : "Nenhum calendário aguarda publicação.";
+    tone = waiting ? "warning" : "";
+  } else if (isFinalPublished()) {
+    text = `Calendário ${academicYearLabel()} publicado em todos os campi. Os eventos estão travados para edição.`;
+    tone = "success";
+  } else if (year().basePublished) {
+    text = "Calendário base publicado: os eventos da Reitoria não podem mais ser alterados. Acompanhe os campi na tela Fluxo.";
+  } else if (can("publish-base")) {
     text = "Calendário base em edição. Confira todos os eventos antes de publicar: depois de publicada, a base não pode mais ser alterada.";
     tone = "warning";
   }
@@ -275,7 +341,7 @@ function renderHeader() {
   document.getElementById("userBadge").textContent = currentUser.email;
   document.getElementById("monthHint").textContent =
     state.role === "CAMPUS"
-      ? "Eventos da Reitoria são bloqueados. Seus eventos locais podem ser editados e arrastados enquanto o calendário do campus estiver em edição ou rejeitado. Dê dois cliques em um dia para incluir um evento ou em um evento para editá-lo."
+      ? "Eventos da Reitoria são bloqueados. Seus eventos locais podem ser editados e arrastados enquanto o calendário do campus estiver com o campus (em edição ou em correção). Dê dois cliques em um dia para incluir um evento ou em um evento para editá-lo."
       : year().basePublished
         ? "A base está publicada e não pode mais ser alterada. Você pode incluir feriados municipais e ajustar os eventos dos campi. Dê dois cliques em um dia para incluir um feriado municipal."
         : "Você pode editar, remover e arrastar os eventos da base até publicá-la. Dê dois cliques em um dia para incluir um evento ou em um evento para editá-lo.";
@@ -337,22 +403,26 @@ function goToMonth(index) {
 function renderMetrics() {
   const shown = visibleCampuses();
   const statuses = shown.map((campus) => year().campusStatus[campus]);
-  const approved = statuses.filter((item) => item.status === "Aprovado").length;
-  const pending = statuses.filter((item) => item.status === "Pendente").length;
-  const rejected = statuses.filter((item) => item.status === "Rejeitado").length;
+  const sectorOf = (item) => flow.configOf(item.status)?.sector;
+  const withCampus = statuses.filter((item) => sectorOf(item) === "CAMPUS").length;
+  const withReitoria = statuses.filter((item) => sectorOf(item) === "REITORIA").length;
+  const withCouncils = statuses.filter((item) => ["COEPE", "CONSUP"].includes(sectorOf(item))).length;
+  const published = statuses.filter((item) => flow.keyOf(item.status) === "PUBLISHED").length;
+  const withAscom = statuses.filter((item) => sectorOf(item) === "ASCOM").length;
   document.getElementById("metrics").innerHTML = `
-    <article><span>${shown.length}</span><small>Campi monitorados</small></article>
-    <article><span>${approved}</span><small>Calendários aprovados</small></article>
-    <article><span>${pending}</span><small>Pendentes</small></article>
-    <article><span>${rejected}</span><small>Com ajustes</small></article>
+    <article><span>${withCampus}</span><small>Com os campi</small></article>
+    <article><span>${withReitoria}</span><small>Na Reitoria</small></article>
+    <article><span>${withCouncils}</span><small>Com os relatores (COEPE/CONSUP)</small></article>
+    <article><span>${published}</span><small>Publicados${withAscom ? ` · ${withAscom} na Ascom` : ""}</small></article>
   `;
 }
 
 function renderCampusStatus() {
   document.getElementById("campusStatus").innerHTML = visibleCampuses()
     .map((campus) => {
-      const status = year().campusStatus[campus]?.status;
-      return `<div class="status-row"><strong>${campus}</strong><span class="tag ${statusClass(status)}">${status}</span></div>`;
+      const item = year().campusStatus[campus];
+      const due = item?.deadline ? `<small class="deadline ${deadlineClass(item.deadline)}">${escapeHtml(deadlineLabel(item.deadline))}</small>` : "";
+      return `<div class="status-row"><strong>${campus}</strong><span class="status-cell"><span class="tag ${statusClass(item?.status)}">${escapeHtml(item?.status)}</span>${due}</span></div>`;
     })
     .join("");
 }
@@ -635,41 +705,95 @@ function formatDate(date) {
 }
 
 function renderApproval() {
-  const reviewer = can("approve-calendar");
-  const locked = isFinalPublished();
-  document.getElementById("approvalTitle").textContent = `Fluxo de aprovação ${academicYearLabel()}`;
-  document.getElementById("approvalRows").innerHTML = visibleCampuses()
-    .map((campus) => {
-      const item = year().campusStatus[campus];
-      const actions = [];
-      if (reviewer && !locked && item.status === "Pendente") {
-        actions.push(`<button class="primary" data-action="approve" data-campus="${campus}">Aprovar</button>`);
-        actions.push(`<button data-action="reject" data-campus="${campus}">Rejeitar</button>`);
-      }
-      if (reviewer && !locked && item.status === "Aprovado") {
-        actions.push(`<button data-action="reopen-campus" data-campus="${campus}">Reabrir</button>`);
-      }
-      if (reviewer) actions.push(`<button data-action="select-campus" data-campus="${campus}">Ver calendário</button>`);
-      actions.push(`<button data-action="history" data-campus="${campus}">Histórico</button>`);
-      return `<tr>
-        <td>${campus}</td>
-        <td><span class="tag ${statusClass(item.status)}">${item.status}</span></td>
-        <td>${escapeHtml(item.submittedAt || "-")}</td>
-        <td>${escapeHtml(item.reason || "-")}</td>
-        <td><div class="actions">${actions.join("") || "-"}</div></td>
-      </tr>`;
+  document.getElementById("approvalTitle").textContent = `Fluxo do calendário ${academicYearLabel()}`;
+  const shown = visibleCampuses();
+  const council = relatorCouncil();
+
+  // Quantos campi há em cada etapa.
+  const counts = Object.fromEntries(flow.order.map((key) => [key, shown.filter((campus) => statusKey(campus) === key).length]));
+  document.getElementById("flowSteps").innerHTML = flow.order
+    .map((key) => {
+      const config = flow.statuses[key];
+      return `<li class="${counts[key] ? "has" : ""}"><strong>${counts[key]}</strong><span>${escapeHtml(config.label)}</span><small>${escapeHtml(config.sector ? flow.sectors[config.sector] : "Concluído")}</small></li>`;
     })
     .join("");
 
-  const approved = campuses.filter((campus) => year().campusStatus[campus]?.status === "Aprovado").length;
-  const finalButton = document.getElementById("finalButton");
-  finalButton.textContent = locked ? "Reabrir calendário" : "Publicar calendário final";
-  finalButton.disabled = !locked && !(year().basePublished && allCampusesApproved());
-  document.getElementById("finalHint").textContent = locked
-    ? "Calendário final publicado: ninguém edita eventos. Reabra para fazer ajustes."
-    : !year().basePublished
-      ? "Publique o calendário base para que os campi possam montar e enviar os calendários."
-      : `${approved} de ${campuses.length} campi aprovados. O calendário final pode ser publicado quando todos estiverem aprovados.`;
+  document.getElementById("flowHint").textContent = !year().basePublished
+    ? "Publique o calendário base para que os campi possam montar e enviar os calendários."
+    : "Campus monta e envia → Reitoria analisa e envia todos ao relator do COEPE → correções vão direto ao campus, que reenvia ao mesmo relator → Reitoria envia ao relator do CONSUP → Ascom publica no site.";
+
+  document.getElementById("councilPanels").innerHTML = state.role === "CAMPUS" ? "" : Object.keys(flow.councils).map(councilPanel).join("");
+
+  document.getElementById("approvalRows").innerHTML = shown
+    .map((campus) => {
+      const item = year().campusStatus[campus];
+      const key = flow.keyOf(item.status);
+      const actions = [];
+      if (can("approve-calendar") && key === "REITORIA") {
+        actions.push(`<button data-action="return-campus" data-campus="${campus}">Devolver ao campus</button>`);
+      }
+      const reviewCouncil = flow.statuses[key]?.council;
+      const isReview = reviewCouncil && flow.councils[reviewCouncil].review === key;
+      if (isReview && (council === reviewCouncil || state.role === "ADMIN")) {
+        actions.push(`<button class="primary" data-action="council-approve" data-campus="${campus}">Aprovar</button>`);
+        actions.push(`<button data-action="council-fix" data-campus="${campus}">Pedir correção</button>`);
+      }
+      if (can("publish-campus") && key === "ASCOM") {
+        actions.push(`<button class="primary" data-action="publish-campus" data-campus="${campus}">Publicar</button>`);
+      }
+      if (state.role === "ADMIN" && !editableStatuses.includes(item.status)) {
+        actions.push(`<button data-action="reopen-campus" data-campus="${campus}">Reabrir</button>`);
+      }
+      if (can("view-all-campi")) actions.push(`<button data-action="select-campus" data-campus="${campus}">Ver calendário</button>`);
+      actions.push(`<button data-action="history" data-campus="${campus}">Histórico</button>`);
+      return `<tr>
+        <td>${campus}</td>
+        <td><span class="tag ${statusClass(item.status)}">${escapeHtml(item.status)}</span></td>
+        <td>${escapeHtml(flow.sectorOf(item.status))}</td>
+        <td class="deadline ${deadlineClass(item.deadline)}">${escapeHtml(item.deadline ? deadlineLabel(item.deadline) : "-")}</td>
+        <td>${escapeHtml(item.submittedAt ? formatDateTime(item.submittedAt) : "-")}</td>
+        <td>${escapeHtml(item.reason || "-")}</td>
+        <td><div class="actions">${actions.join("")}</div></td>
+      </tr>`;
+    })
+    .join("");
+}
+
+// Painel de cada conselho: relator, prazo e o que a Reitoria (ou o relator) pode fazer agora.
+function councilPanel(council) {
+  const config = flow.councils[council];
+  const review = year().councils?.[council];
+  const fromLabel = flow.statuses[config.from].label;
+  const ready = campuses.filter((campus) => statusKey(campus) === config.from).length;
+  const inReview = campuses.filter((campus) => statusKey(campus) === config.review).length;
+  const inFix = campuses.filter((campus) => statusKey(campus) === config.fix).length;
+  const lines = [];
+  const actions = [];
+  if (review) {
+    if (review.relatorEmail) lines.push(`Relator: <strong>${escapeHtml(review.relatorEmail)}</strong>`);
+    lines.push(`Prazo da análise: <span class="deadline ${deadlineClass(review.deadline)}">${escapeHtml(deadlineLabel(review.deadline))}</span>`);
+    lines.push(`${inReview} com o relator · ${inFix} em correção no campus`);
+  } else {
+    lines.push(`Ainda não enviado. ${ready} de ${campuses.length} campi em "${escapeHtml(fromLabel)}".`);
+  }
+  if (can("approve-calendar")) {
+    if (!review) {
+      const allReady = ready === campuses.length;
+      actions.push(`<button class="primary" data-action="send-council" data-council="${council}" ${allReady ? "" : "disabled"} title="${allReady ? "" : `Todos os campi precisam estar em ${escapeHtml(fromLabel)}`}">Enviar todos ao relator do ${config.label}</button>`);
+    } else if (ready) {
+      // Campi que ficaram para trás (reabertos) seguem para o mesmo conselho.
+      actions.push(`<button class="primary" data-action="send-council" data-council="${council}">Enviar ao relator os ${ready} campus(i) prontos</button>`);
+    }
+    if (review && (inReview || inFix)) actions.push(`<button data-action="extend-council" data-council="${council}">Prorrogar prazo</button>`);
+  }
+  if (relatorCouncil() === council && inReview) {
+    actions.push(`<button class="primary" data-action="council-approve-all" data-council="${council}">Aprovar os ${inReview} campi pendentes</button>`);
+  }
+  return `<section class="panel council-panel">
+    <h3>${config.label}</h3>
+    ${lines.map((line) => `<p>${line}</p>`).join("")}
+    ${actions.length ? `<div class="actions">${actions.join("")}</div>` : ""}
+  </section>`;
 }
 
 function csvCell(value) {
@@ -773,7 +897,7 @@ function renderUsers() {
     .map((user) => `<tr>
       <td>${escapeHtml(user.email)}</td>
       <td>${escapeHtml(roles[user.role]?.label ?? user.role)}</td>
-      <td>${escapeHtml(user.campus || "-")}</td>
+      <td>${escapeHtml(user.campus || (user.accessUntil ? `até ${formatDate(user.accessUntil)}` : "-"))}</td>
       <td>${escapeHtml(formatDateTime(user.createdAt))}</td>
       <td>${escapeHtml(user.createdBy)}</td>
       <td><div class="actions">
@@ -782,6 +906,42 @@ function renderUsers() {
       </div></td>
     </tr>`)
     .join("") || '<tr><td colspan="6" class="empty">Nenhum usuário cadastrado.</td></tr>';
+  renderOutbox();
+}
+
+// Caixa de saída: avisos gerados a cada movimentação do fluxo.
+let outbox = null;
+
+async function loadOutbox() {
+  outbox = can("manage-admin") ? await api("/api/admin/notifications").catch(() => null) : null;
+  renderOutbox();
+}
+
+function renderOutbox() {
+  const rows = document.getElementById("outboxRows");
+  const hint = document.getElementById("outboxHint");
+  if (!outbox) {
+    rows.innerHTML = "";
+    hint.textContent = "";
+    return;
+  }
+  const pending = outbox.messages.filter((message) => message.status === "pendente").length;
+  hint.textContent = outbox.transport
+    ? `Envio configurado (${outbox.transport}). Mensagens pendentes: ${pending}.`
+    : `O envio de e-mails ainda não está configurado (MAIL_TRANSPORT): as mensagens ficam guardadas aqui. Pendentes: ${pending}.`;
+  const labels = { pendente: "Pendente", enviado: "Enviado", erro: "Erro" };
+  rows.innerHTML =
+    outbox.messages
+      .map(
+        (message) => `<tr>
+      <td>${escapeHtml(formatDateTime(message.createdAt))}</td>
+      <td>${escapeHtml(message.to)}</td>
+      <td>${escapeHtml(flow.sectors[message.sector] || message.sector)}</td>
+      <td><details><summary>${escapeHtml(message.subject)}</summary><pre class="mail-body">${escapeHtml(message.body)}</pre></details></td>
+      <td><span class="tag ${message.status === "enviado" ? "approved" : message.status === "erro" ? "rejected" : "pending"}" title="${escapeHtml(message.error)}">${labels[message.status] || escapeHtml(message.status)}</span></td>
+    </tr>`,
+      )
+      .join("") || '<tr><td colspan="5" class="empty">Nenhum aviso gerado ainda.</td></tr>';
 }
 
 function formatDateTime(sqliteDate) {
@@ -798,11 +958,15 @@ async function loadUsers() {
 }
 
 function updateUserCampusField() {
-  const isCampus = document.getElementById("userRole").value === "CAMPUS";
+  const role = document.getElementById("userRole").value;
+  const isCampus = role === "CAMPUS";
   const select = document.getElementById("userCampus");
   document.getElementById("userCampusField").hidden = !isCampus;
   select.required = isCampus;
   if (!isCampus) select.value = "";
+  const isRelator = role === "RELATOR";
+  document.getElementById("userAccessField").hidden = !isRelator;
+  document.getElementById("userAccessUntil").required = isRelator;
 }
 
 function resetUserForm() {
@@ -821,6 +985,7 @@ function editUser(email) {
   document.getElementById("userRole").value = user.role;
   updateUserCampusField();
   document.getElementById("userCampus").value = user.campus || "";
+  document.getElementById("userAccessUntil").value = user.accessUntil || "";
   document.getElementById("saveUserButton").textContent = "Salvar alterações";
   document.getElementById("cancelUserEdit").hidden = false;
   document.getElementById("userEmail").focus();
@@ -835,6 +1000,7 @@ async function saveUserFromForm(event) {
     email: document.getElementById("userEmail").value,
     role,
     campus: role === "CAMPUS" ? document.getElementById("userCampus").value : null,
+    accessUntil: role === "RELATOR" ? document.getElementById("userAccessUntil").value : null,
   };
   try {
     if (editingEmail) {
@@ -880,10 +1046,12 @@ async function removeUser(email) {
 }
 
 function statusClass(status) {
-  if (status === "Aprovado") return "approved";
-  if (status === "Rejeitado") return "rejected";
   if (status === "Base publicada") return "approved";
-  return "pending";
+  const key = flow.keyOf(status);
+  if (key === "PUBLISHED") return "approved";
+  if (key === "RETURNED" || key === "COEPE_FIX" || key === "CONSUP_FIX") return "rejected";
+  if (key === "EDITING") return "pending";
+  return "progress";
 }
 
 function setEventDateBounds() {
@@ -1047,7 +1215,7 @@ function downloadFile(name, content, type) {
 
 function openImportDialog() {
   if (isFinalPublished()) {
-    showToast("O calendário final está publicado. Reabra-o na tela Aprovação para importar.");
+    showToast("Todos os campi estão publicados: o ano está travado. Só o Administrador reabre um campus, na tela Fluxo.");
     return;
   }
   if (state.role === "CAMPUS" && !campusCanEdit(state.userCampus)) {
@@ -1221,7 +1389,7 @@ function syncEventCampusField(value) {
 
 function openEventDialog(mode, date = year().calendar.start) {
   if (isFinalPublished()) {
-    showToast("O calendário final está publicado. Reabra-o na tela Aprovação para editar.");
+    showToast("Todos os campi estão publicados: o ano está travado. Só o Administrador reabre um campus, na tela Fluxo.");
     return;
   }
   if (mode === "CAMPUS" && state.role === "CAMPUS" && !campusCanEdit(state.userCampus)) {
@@ -1282,6 +1450,7 @@ async function mutate(path, options = {}) {
     const data = await api(`/api/years/${encodeURIComponent(year().id)}/${path}`, { method: "POST", body: {}, ...options });
     if (data.year) currentYear = decorateYear(data.year);
     await loadAudit();
+    if (can("manage-admin")) await loadOutbox();
     render();
     return data;
   } catch (error) {
@@ -1299,7 +1468,7 @@ function eventBody(event, overrides = {}) {
 
 function withReopenNotice(result, message) {
   const reopened = result?.reopened || [];
-  return reopened.length ? `${message} ${reopened.join(", ")} voltou para "Em edição" para revisar a mudança.` : message;
+  return reopened.length ? `${message} ${reopened.join(", ")} foi devolvido ao campus para revisar a mudança.` : message;
 }
 
 async function addEventFromForm(event) {
@@ -1432,62 +1601,100 @@ async function submitCalendar() {
     return;
   }
   if (!campusCanEdit(campus)) {
-    showToast(year().basePublished ? "Este calendário já foi enviado ou aprovado." : "Aguarde a Reitoria publicar o calendário base.");
+    showToast(year().basePublished ? `O calendário está na etapa "${year().campusStatus[campus]?.status}" e não pode ser enviado agora.` : "Aguarde a Reitoria publicar o calendário base.");
     return;
   }
   if (!validateBeforeSubmit()) {
     showToast("Envio bloqueado: cada semestre precisa ter exatamente 100 dias letivos em cada curso.");
     return;
   }
-  if (await mutate(`campus/${encodeURIComponent(campus)}/submit`)) showToast("Calendário enviado para aprovação.");
+  const council = flow.configOf(year().campusStatus[campus]?.status)?.council;
+  if (await mutate(`campus/${encodeURIComponent(campus)}/submit`)) showToast(council ? `Calendário reenviado ao relator do ${council}.` : "Calendário enviado à Reitoria.");
 }
 
-async function reviewCalendar(action, campus) {
-  if (isFinalPublished()) return;
-  if (year().campusStatus[campus]?.status !== "Pendente") {
-    showToast(`${campus} não está pendente de aprovação.`);
-    return;
-  }
-  if (action === "approve") {
-    if (await mutate(`campus/${encodeURIComponent(campus)}/review`, { body: { action: "approve" } })) showToast(`${campus}: aprovado.`);
-    return;
-  }
+// Devolução pela Reitoria ou pedido de correção do relator: os dois pedem um texto para o campus.
+function openReviewDialog(mode, campus) {
+  const council = mode === "fix" ? flow.statuses[statusKey(campus)].council : null;
   document.getElementById("reviewCampus").value = campus;
-  document.getElementById("reviewTitle").textContent = `Rejeitar calendário de ${campus}`;
+  document.getElementById("reviewMode").value = mode;
+  document.getElementById("reviewTitle").textContent = mode === "fix" ? `Pedir correção a ${campus}` : `Devolver o calendário de ${campus}`;
+  document.getElementById("reviewLabel").textContent = mode === "fix" ? "Correções necessárias" : "Motivo e ajustes necessários";
+  document.getElementById("reviewHint").textContent =
+    mode === "fix"
+      ? `O pedido vai direto ao campus, que tem 5 dias para corrigir e reenviar ao relator do ${council}. A Reitoria recebe uma cópia.`
+      : "O campus verá este texto e terá 5 dias para corrigir e reenviar o calendário.";
+  document.getElementById("reviewSubmit").textContent = mode === "fix" ? "Pedir correção" : "Devolver";
   document.getElementById("reviewReason").value = "";
   document.getElementById("reviewDialog").showModal();
 }
 
-async function rejectFromForm(event) {
+async function reviewFromForm(event) {
   event.preventDefault();
   const campus = document.getElementById("reviewCampus").value;
+  const mode = document.getElementById("reviewMode").value;
   const reason = document.getElementById("reviewReason").value.trim();
   if (!reason) {
-    showToast("Informe o motivo da rejeição.");
+    showToast("Descreva o que o campus precisa ajustar.");
     return;
   }
-  if (!(await mutate(`campus/${encodeURIComponent(campus)}/review`, { body: { action: "reject", reason } }))) return;
+  const path = mode === "fix" ? "council" : "review";
+  const body = mode === "fix" ? { action: "fix", reason } : { action: "return", reason };
+  if (!(await mutate(`campus/${encodeURIComponent(campus)}/${path}`, { body }))) return;
   document.getElementById("reviewDialog").close();
-  showToast(`${campus}: rejeitado. O campus verá o motivo.`);
+  showToast(mode === "fix" ? `${campus}: correção pedida. O campus foi avisado.` : `${campus}: devolvido ao campus.`);
+}
+
+async function councilApprove(campus) {
+  if (await mutate(`campus/${encodeURIComponent(campus)}/council`, { body: { action: "approve" } })) showToast(`${campus}: aprovado.`);
+}
+
+async function councilApproveAll(council) {
+  const pending = campuses.filter((campus) => statusKey(campus) === flow.councils[council].review);
+  if (!pending.length || !confirm(`Aprovar o calendário de ${pending.length} campus(i): ${pending.join(", ")}?`)) return;
+  for (const campus of pending) {
+    if (!(await mutate(`campus/${encodeURIComponent(campus)}/council`, { body: { action: "approve" } }))) return;
+  }
+  showToast(`${pending.length} campus(i) aprovados no ${council}.`);
+}
+
+async function publishCampus(campus) {
+  if (!confirm(`Confirmar a publicação do calendário de ${campus}? Ele passa a aparecer na página pública.`)) return;
+  if (await mutate(`campus/${encodeURIComponent(campus)}/publish`)) showToast(`${campus}: calendário publicado.`);
 }
 
 async function reopenCampus(campus) {
-  if (isFinalPublished() || year().campusStatus[campus]?.status !== "Aprovado") return;
+  if (!confirm(`Reabrir o calendário de ${campus}? Ele volta ao campus como "Devolvido pela Reitoria".`)) return;
   if (await mutate(`campus/${encodeURIComponent(campus)}/review`, { body: { action: "reopen" } })) showToast(`${campus} reaberto para ajustes.`);
 }
 
-function allCampusesApproved() {
-  return campuses.every((campus) => year().campusStatus[campus]?.status === "Aprovado");
+// Envio de todos os campi ao relator do conselho, ou prorrogação do prazo.
+function openCouncilDialog(mode, council) {
+  const config = flow.councils[council];
+  const review = year().councils?.[council];
+  document.getElementById("councilKey").value = council;
+  document.getElementById("councilMode").value = mode;
+  document.getElementById("councilTitle").textContent = mode === "send" ? `Enviar ao relator do ${config.label}` : `Prorrogar o prazo do ${config.label}`;
+  document.getElementById("councilEmailField").hidden = mode !== "send";
+  document.getElementById("councilEmail").required = mode === "send";
+  document.getElementById("councilEmail").value = mode === "send" && review ? review.relatorEmail : "";
+  document.getElementById("councilDaysField").hidden = mode !== "extend";
+  const ready = campuses.filter((campus) => statusKey(campus) === config.from);
+  document.getElementById("councilHint").textContent =
+    mode === "send"
+      ? `${review ? `O calendário de ${ready.join(", ")} vai` : `Os calendários dos ${campuses.length} campi vão`} para o relator, que recebe um e-mail e tem acesso ao sistema por ${config.reviewDays} dias (até ${formatDate(flow.addDays(year().today, config.reviewDays))}). Correções pedidas por ele vão direto ao campus.`
+      : `Prazo atual: ${deadlineLabel(review.deadline)}. O acesso do relator acompanha o novo prazo.`;
+  document.getElementById("councilSubmit").textContent = mode === "send" ? "Enviar" : "Prorrogar";
+  document.getElementById("councilDialog").showModal();
 }
 
-async function toggleFinalPublication() {
-  const publish = !isFinalPublished();
-  if (publish && (!year().basePublished || !allCampusesApproved())) {
-    showToast("Publique a base e aprove todos os campi antes de publicar o calendário final.");
-    return;
-  }
-  if (!(await mutate("final", { body: { published: publish } }))) return;
-  showToast(publish ? `Calendário final ${academicYearLabel()} publicado.` : "Calendário reaberto. Os eventos voltam a ser editáveis.");
+async function councilFromForm(event) {
+  event.preventDefault();
+  const council = document.getElementById("councilKey").value;
+  const mode = document.getElementById("councilMode").value;
+  const body = mode === "send" ? { relatorEmail: document.getElementById("councilEmail").value.trim() } : { days: Number(document.getElementById("councilDays").value) };
+  if (!(await mutate(`council/${council}/${mode}`, { body }))) return;
+  document.getElementById("councilDialog").close();
+  showToast(mode === "send" ? `Calendários enviados ao relator do ${council}.` : `Prazo do ${council} prorrogado.`);
 }
 
 let yearDeleteArmed = false;
@@ -1571,7 +1778,7 @@ async function publishBase(event) {
 }
 
 // Ações que dependem de um ano letivo já criado.
-const actionsWithoutYear = ["open-init", "close-init", "close-year", "close-import", "close-history", "close-count", "close-holidays", "logout", "manage-users", "edit-user", "remove-user", "cancel-user-edit", "close-dialog", "close-review", "close-publish"];
+const actionsWithoutYear = ["open-init", "close-init", "close-year", "close-import", "close-history", "close-count", "close-holidays", "logout", "manage-users", "edit-user", "remove-user", "cancel-user-edit", "close-dialog", "close-review", "close-publish", "close-council"];
 
 document.addEventListener("click", (event) => {
   const action = event.target.dataset.action;
@@ -1611,8 +1818,16 @@ document.addEventListener("click", (event) => {
   if (action === "publish-base" && can("publish-base")) openPublishDialog();
   if (action === "close-publish") document.getElementById("publishDialog").close();
   if (action === "submit" && can("submit-calendar")) submitCalendar();
-  if (action === "toggle-final" && can("publish-base")) toggleFinalPublication();
-  if (action === "reopen-campus" && can("approve-calendar")) reopenCampus(event.target.dataset.campus);
+  const campusTarget = event.target.dataset.campus;
+  if (action === "return-campus" && can("approve-calendar")) openReviewDialog("return", campusTarget);
+  if (action === "council-fix" && can("council-review")) openReviewDialog("fix", campusTarget);
+  if (action === "council-approve" && can("council-review")) councilApprove(campusTarget);
+  if (action === "council-approve-all" && can("council-review")) councilApproveAll(event.target.dataset.council);
+  if (action === "publish-campus" && can("publish-campus")) publishCampus(campusTarget);
+  if (action === "reopen-campus" && state.role === "ADMIN") reopenCampus(campusTarget);
+  if (action === "send-council" && can("approve-calendar")) openCouncilDialog("send", event.target.dataset.council);
+  if (action === "extend-council" && can("approve-calendar")) openCouncilDialog("extend", event.target.dataset.council);
+  if (action === "close-council") document.getElementById("councilDialog").close();
   if (action === "close-review") document.getElementById("reviewDialog").close();
   if (action === "select-campus") {
     state.selectedCampus = event.target.dataset.campus;
@@ -1621,7 +1836,6 @@ document.addEventListener("click", (event) => {
     showView("annual");
     showToast(`Mostrando o calendário de ${state.selectedCampus}.`);
   }
-  if ((action === "approve" || action === "reject") && can("approve-calendar")) reviewCalendar(action, event.target.dataset.campus);
   if (action === "duplicate" && can("init-calendar")) openInitDialog(state.activeYearId);
   if (action === "simulate" || action === "validate") {
     renderValidation();
@@ -1649,7 +1863,8 @@ document.addEventListener("click", (event) => {
 document.getElementById("eventForm").addEventListener("submit", addEventFromForm);
 document.getElementById("initForm").addEventListener("submit", initializeCalendar);
 document.getElementById("initCopyFrom").addEventListener("change", updateInitCopyField);
-document.getElementById("reviewForm").addEventListener("submit", rejectFromForm);
+document.getElementById("reviewForm").addEventListener("submit", reviewFromForm);
+document.getElementById("councilForm").addEventListener("submit", councilFromForm);
 document.getElementById("publishForm").addEventListener("submit", publishBase);
 document.getElementById("yearForm").addEventListener("submit", saveYearPeriod);
 document.getElementById("holidayForm").addEventListener("submit", addHolidays);
@@ -1710,7 +1925,7 @@ document.getElementById("monthGrid").addEventListener("dblclick", (event) => {
   const day = event.target.closest(".day[data-date]");
   if (!day) return;
   if (isFinalPublished()) {
-    showToast("O calendário final está publicado. Reabra-o na tela Aprovação para editar.");
+    showToast("Todos os campi estão publicados: o ano está travado. Só o Administrador reabre um campus, na tela Fluxo.");
     return;
   }
   const eventElement = event.target.closest("[data-event-id]");
@@ -1853,6 +2068,7 @@ async function onSignedIn(user) {
   if (can("manage-admin")) {
     await loadUsers();
     await loadAdminStatus();
+    await loadOutbox();
   }
 }
 
@@ -1980,9 +2196,12 @@ function updateReopenHint() {
   const scope = eventTypes[document.getElementById("eventType").value]?.scope;
   const campus = document.getElementById("eventCampus").value;
   const status = year()?.campusStatus[campus]?.status;
-  const willReopen = state.role !== "CAMPUS" && scope === "CAMPUS" && ["Pendente", "Aprovado"].includes(status);
-  hint.hidden = !willReopen;
+  const willReopen = state.role !== "CAMPUS" && scope === "CAMPUS" && status === flow.statuses.REITORIA.label;
+  const locked = state.role !== "CAMPUS" && scope === "CAMPUS" && status && !willReopen && !editableStatuses.includes(status);
+  hint.hidden = !willReopen && !locked;
   hint.textContent = willReopen
-    ? `O calendário de ${campus} está "${status}". Ao salvar, ele volta para "Em edição" para o campus revisar a contagem e enviar de novo.`
-    : "";
+    ? `O calendário de ${campus} está "${status}". Ao salvar, ele é devolvido ao campus para revisar a contagem e enviar de novo.`
+    : locked
+      ? `O calendário de ${campus} está na etapa "${status}" e não pode ser alterado agora.`
+      : "";
 }

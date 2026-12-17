@@ -1,4 +1,4 @@
-// Página pública: mostra só calendários finais publicados, sem login.
+// Página pública: mostra só os calendários que a Ascom já publicou, sem login.
 const { eventTypes, allCampusesLabel } = calendarRules;
 const monthNames = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 const params = new URLSearchParams(location.search);
@@ -40,8 +40,20 @@ async function getJson(path) {
   return response.json();
 }
 
+// Só os campi já publicados naquele ano aparecem no seletor. Na primeira vez vale o do endereço.
+let initialCampus = params.get("campus");
+function fillCampuses(yearId) {
+  const campusSelect = document.getElementById("publicCampus");
+  const published = years.find((item) => item.id === yearId)?.campuses || [];
+  const wanted = initialCampus ?? campusSelect.value;
+  initialCampus = null;
+  campusSelect.innerHTML = `<option value="">${allCampusesLabel}</option>` + published.map((campus) => `<option>${escapeHtml(campus)}</option>`).join("");
+  campusSelect.value = published.includes(wanted) ? wanted : "";
+}
+
 async function showYear() {
   const yearId = document.getElementById("publicYear").value;
+  fillCampuses(yearId);
   const campus = document.getElementById("publicCampus").value;
   const query = campus ? `?campus=${encodeURIComponent(campus)}` : "";
   const data = await getJson(`/api/public/years/${encodeURIComponent(yearId)}${query}`);
@@ -80,8 +92,6 @@ async function start() {
     .map(([name, config]) => `<span class="legend-item"><span class="swatch" style="background:${config.color}"></span>${name}</span>`)
     .join("");
   const campusSelect = document.getElementById("publicCampus");
-  campusSelect.innerHTML = `<option value="">${allCampusesLabel}</option>` + campuses.map((campus) => `<option>${campus}</option>`).join("");
-  campusSelect.value = campuses.includes(params.get("campus")) ? params.get("campus") : "";
   try {
     years = await getJson("/api/public/years");
   } catch (error) {

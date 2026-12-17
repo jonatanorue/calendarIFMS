@@ -20,6 +20,9 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-1}
       # Prazo de guarda da auditoria em dias (LGPD). Vazio mantém todos os registros.
       AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-}
+      # Avisos por e-mail do fluxo (vazio: ficam na caixa de saída, sem envio) e endereço do sistema nos e-mails.
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-}
+      APP_URL: ${APP_URL:-}
       # DEV_LOGIN não é repassado de propósito, e o servidor o recusa com NODE_ENV=production.
     volumes:
       - calendario-data:/app/data

@@ -44,7 +44,7 @@
         <button data-view="annual">Calendário anual</button>
         <button data-view="monthly">Visão mensal</button>
         <button data-view="events">Eventos</button>
-        <button data-view="approval">Aprovação</button>
+        <button data-view="approval">Fluxo</button>
         <button data-view="reports">Relatórios</button>
         <button data-view="audit" data-permission="view-audit">Auditoria</button>
         <button data-view="users" data-permission="manage-admin">Usuários</button>
@@ -123,7 +123,7 @@
             <button data-action="open-import" data-permission="import-events">Importar planilha</button>
             <button data-action="duplicate" data-permission="init-calendar">Duplicar para novo ano</button>
             <button data-action="simulate">Simular</button>
-            <button class="primary" data-action="submit" data-permission="submit-calendar">Enviar aprovação</button>
+            <button class="primary" id="submitButton" data-action="submit" data-permission="submit-calendar">Enviar à Reitoria</button>
           </div>
         </div>
         <div class="toolbar">
@@ -180,15 +180,14 @@
 
       <section id="approval" class="view">
         <div class="section-head">
-          <h2 id="approvalTitle">Fluxo de aprovação</h2>
-          <div class="actions">
-            <button class="primary" id="finalButton" data-action="toggle-final" data-permission="publish-base"></button>
-          </div>
+          <h2 id="approvalTitle">Fluxo do calendário</h2>
         </div>
-        <p class="hint" id="finalHint"></p>
+        <p class="hint" id="flowHint"></p>
+        <ol class="flow-steps" id="flowSteps"></ol>
+        <div class="grid two council-panels" id="councilPanels"></div>
         <div class="table-scroll">
           <table>
-            <thead><tr><th>Campus</th><th>Status</th><th>Enviado em</th><th>Observação da Reitoria</th><th>Ações</th></tr></thead>
+            <thead><tr><th>Campus</th><th>Status</th><th>Com quem</th><th>Prazo</th><th>Enviado em</th><th>Observação</th><th>Ações</th></tr></thead>
             <tbody id="approvalRows"></tbody>
           </table>
         </div>
@@ -206,7 +205,7 @@
           <button class="report" data-action="compare" data-permission="view-all-campi">Comparar campi<small>Dias letivos por semestre e status</small></button>
         </div>
         <p class="notice success" id="publicLinkNotice" hidden>
-          Calendário final publicado. Alunos e servidores podem consultá-lo sem login em
+          Há campi com o calendário publicado pela Ascom. Alunos e servidores podem consultá-los sem login na
           <a id="publicLink" href="/publico" target="_blank" rel="noopener">página pública</a>, e importar no Google Agenda pelo arquivo .ics.
         </p>
         <div id="reportOutput" class="report-output"></div>
@@ -240,12 +239,18 @@
               <select id="userRole" required>
                 <option value="REITORIA">Reitoria</option>
                 <option value="CAMPUS">Campus</option>
+                <option value="ASCOM">Ascom</option>
+                <option value="RELATOR">Relator (conselho)</option>
                 <option value="ADMIN">Administrador (TI)</option>
               </select>
             </label>
             <label id="userCampusField" hidden>
               Campus
               <select id="userCampus"></select>
+            </label>
+            <label id="userAccessField" hidden>
+              Acesso até
+              <input id="userAccessUntil" type="date" />
             </label>
             <div class="actions">
               <button type="button" data-action="cancel-user-edit" id="cancelUserEdit" hidden>Cancelar</button>
@@ -255,9 +260,21 @@
         </section>
         <div class="table-scroll">
           <table>
-          <thead><tr><th>E-mail</th><th>Perfil</th><th>Campus</th><th>Cadastrado em</th><th>Cadastrado por</th><th>Ações</th></tr></thead>
+          <thead><tr><th>E-mail</th><th>Perfil</th><th>Campus / acesso até</th><th>Cadastrado em</th><th>Cadastrado por</th><th>Ações</th></tr></thead>
           <tbody id="userRows"></tbody>
         </table>
+        </div>
+        <p class="hint">Relatores do COEPE e do CONSUP são cadastrados pela Reitoria ao enviar o calendário, com acesso até o fim do prazo da análise.</p>
+
+        <div class="section-head">
+          <h2>Caixa de saída de e-mails</h2>
+        </div>
+        <p class="hint" id="outboxHint"></p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Criado em</th><th>Para</th><th>Setor</th><th>Assunto</th><th>Situação</th></tr></thead>
+            <tbody id="outboxRows"></tbody>
+          </table>
         </div>
       </section>
     </main>
@@ -404,7 +421,7 @@
         </div>
         <div class="danger-zone" id="yearDeleteZone">
           <strong>Excluir ano letivo</strong>
-          <p class="hint" id="yearDeleteHint">Remove o ano com todos os eventos, status e histórico de aprovação. A auditoria é mantida. Não pode ser desfeito.</p>
+          <p class="hint" id="yearDeleteHint">Remove o ano com todos os eventos, status e histórico do fluxo. A auditoria é mantida. Não pode ser desfeito.</p>
           <button type="button" class="danger" id="yearDeleteButton" data-action="delete-year">Excluir ano letivo</button>
         </div>
       </form>
@@ -424,7 +441,7 @@
           <strong>Pontos para conferir antes de publicar:</strong>
           <ul class="warning-list" id="publishWarnings"></ul>
         </div>
-        <p class="hint">Com a base publicada, os campi passam a montar os próprios calendários. Feriados municipais continuam podendo ser incluídos pela Reitoria e pelos campi.</p>
+        <p class="hint">Com a base publicada, os campi passam a montar os próprios calendários e têm 30 dias para enviá-los à Reitoria (cada campus recebe um aviso por e-mail). Feriados municipais continuam podendo ser incluídos pela Reitoria e pelos campi.</p>
         <div class="modal-actions">
           <button type="button" data-action="close-publish">Cancelar</button>
           <button type="submit" class="primary">Publicar base</button>
@@ -515,14 +532,39 @@
           <button type="button" class="icon-button" data-action="close-review">×</button>
         </div>
         <input type="hidden" id="reviewCampus" />
+        <input type="hidden" id="reviewMode" />
         <label>
-          Motivo e ajustes necessários
-          <textarea id="reviewReason" required maxlength="500" rows="4" placeholder="Ex.: o 2º semestre técnico está com 98 dias letivos."></textarea>
+          <span id="reviewLabel">Motivo e ajustes necessários</span>
+          <textarea id="reviewReason" required maxlength="1000" rows="4" placeholder="Ex.: o 2º semestre técnico está com 98 dias letivos."></textarea>
         </label>
-        <p class="hint">O campus verá este texto e poderá corrigir e reenviar o calendário.</p>
+        <p class="hint" id="reviewHint">O campus verá este texto e poderá corrigir e reenviar o calendário.</p>
         <div class="modal-actions">
           <button type="button" data-action="close-review">Cancelar</button>
-          <button type="submit" class="primary">Rejeitar</button>
+          <button type="submit" class="primary" id="reviewSubmit">Devolver</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="councilDialog">
+      <form method="dialog" id="councilForm">
+        <div class="modal-head">
+          <h2 id="councilTitle">Enviar ao relator</h2>
+          <button type="button" class="icon-button" data-action="close-council">×</button>
+        </div>
+        <input type="hidden" id="councilKey" />
+        <input type="hidden" id="councilMode" />
+        <label id="councilEmailField">
+          E-mail institucional do relator
+          <input id="councilEmail" type="email" placeholder="nome@ifms.edu.br" />
+        </label>
+        <label id="councilDaysField">
+          Prorrogar por quantos dias
+          <input id="councilDays" type="number" min="1" max="30" value="5" />
+        </label>
+        <p class="hint" id="councilHint"></p>
+        <div class="modal-actions">
+          <button type="button" data-action="close-council">Cancelar</button>
+          <button type="submit" class="primary" id="councilSubmit">Enviar</button>
         </div>
       </form>
     </dialog>
@@ -530,6 +572,7 @@
     <div id="toast" class="toast" role="status"></div>
     <script src="/campuses.js"></script>
     <script src="/rules.js"></script>
+    <script src="/workflow.js"></script>
     <script src="/import.js"></script>
     <script src="/app.js"></script>
   </body>

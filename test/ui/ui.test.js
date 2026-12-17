@@ -153,6 +153,46 @@ test("calendário oficial (PDF) monta as folhas do campus", { skip }, async () =
   assert.match(await page.evaluate(`document.querySelector(".page").textContent`), /Campus\s*Coxim/);
 });
 
+test("fluxo: relator vê os campi para aprovar e o campus reenvia direto a ele", { skip }, async () => {
+  // Ano à parte, só com início e fim das aulas: todos os campi fecham 100 dias.
+  const campuses = require("../../public/campuses.js");
+  const F = "/api/years/2031-02-03";
+  await api.reitoria("POST", "/api/years", { start: "2031-02-03", end: "2032-01-31" });
+  const starts = { Técnico: ["2031-02-10", "2031-08-04"], Graduação: ["2031-02-17", "2031-08-11"] };
+  for (const [course, list] of Object.entries(starts)) {
+    for (const [index, start] of list.entries()) {
+      const type = rules.courseRules[course].boundaryType;
+      const end = endFor(course, start);
+      await api.reitoria("POST", `${F}/events`, { type, title: `Início ${course}`, start, end: start, course, semester: index + 1 });
+      await api.reitoria("POST", `${F}/events`, { type, title: `Fim ${course}`, start: end, end, course, semester: index + 1 });
+    }
+  }
+  await api.reitoria("POST", `${F}/publish-base`, {});
+  for (const campus of campuses) assert.equal((await api.admin("POST", `${F}/campus/${encodeURIComponent(campus)}/submit`, {})).status, 200, campus);
+  assert.equal((await api.reitoria("POST", `${F}/council/COEPE/send`, { relatorEmail: "relator.coepe@ifms.edu.br" })).status, 200);
+  const openFlowYear = () =>
+    page.evaluate(`(() => { const select = document.getElementById("yearFilter"); select.value = "2031-02-03"; select.dispatchEvent(new Event("change")); })()`).then(() => page.waitFor(`currentYear.id === "2031-02-03"`));
+
+  await loginAs("relator.coepe@ifms.edu.br");
+  await openFlowYear();
+  await openView("approval");
+  assert.equal(await page.evaluate(`document.querySelectorAll('#approvalRows [data-action="council-approve"]').length`), campuses.length);
+  assert.match(await page.evaluate(`document.getElementById("councilPanels").textContent`), /relator\.coepe@ifms\.edu\.br/);
+  assert.equal(await page.evaluate(`document.querySelector('nav [data-view="audit"]').hidden`), true, "relator não vê a auditoria");
+  await page.evaluate(`document.querySelector('#approvalRows [data-campus="Coxim"][data-action="council-fix"]').click()`);
+  await page.evaluate(`document.getElementById("reviewReason").value = "Conferir o recesso."; document.getElementById("reviewForm").requestSubmit()`);
+  await page.waitFor(`!document.getElementById("reviewDialog").open`);
+  assert.equal((await api.admin("GET", F)).data.year.campusStatus.Coxim.status, "Correção pedida pelo COEPE");
+
+  await loginAs("coxim@ifms.edu.br");
+  await openFlowYear();
+  assert.equal(await page.evaluate(`document.getElementById("submitButton").textContent`), "Reenviar ao relator do COEPE");
+  assert.match(await page.evaluate(`document.getElementById("calendarNotice").textContent`), /Conferir o recesso/);
+  await openView("annual");
+  await page.evaluate(`document.getElementById("submitButton").click()`);
+  await page.waitFor(`currentYear.campusStatus.Coxim.status === "Com o relator do COEPE"`);
+});
+
 test("páginas abertas (guia, privacidade, pública) funcionam no celular", { skip }, async () => {
   await page.setViewport(400, 860, true);
   try {

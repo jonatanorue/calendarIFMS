@@ -77,7 +77,8 @@ docker compose cp calendario:/app/data/calendar.db ./backup-calendar.db
 
 - O login é feito com a conta Google institucional.
 - Só entra quem estiver cadastrado no banco (`data/calendar.db`). Os demais recebem a mensagem de acesso não autorizado.
-- O perfil (Reitoria, Campus ou Administrador) e o campus vêm do cadastro no banco.
+- O perfil (Reitoria, Campus, Ascom, Relator ou Administrador) e o campus vêm do cadastro no banco.
+- **Relatores** do COEPE e do CONSUP são cadastrados pela Reitoria ao enviar o calendário ao conselho, com acesso até o fim do prazo da análise (15 dias, prorrogável). Depois disso o login é recusado e a sessão aberta deixa de valer.
 - Somente o Administrador cadastra, altera e remove usuários, pela tela **Usuários**. São aceitos apenas e-mails `@ifms.edu.br`, e usuários do perfil Campus precisam ter um campus.
 - Para desenvolvimento sem Google, defina `DEV_LOGIN=1` no `.env`: a tela de login passa a aceitar o e-mail digitado (ele ainda precisa estar cadastrado). Nunca habilite em produção.
 
@@ -88,12 +89,18 @@ docker compose cp calendario:/app/data/calendar.db ./backup-calendar.db
 - Filtro por campus e por tipo de evento.
 - Eventos da Reitoria (calendário base) para todos os campi ou para um campus específico.
 - Eventos do campus, incluindo feriados municipais (cadastrados pela Reitoria ou pelo próprio campus) e trocas de dia letivo (um dia deixa de ser letivo e outro passa a ser).
-- Se a Reitoria inclui, altera ou remove um evento de um campus já enviado ou aprovado, o campus volta para "Em edição" para revisar a contagem.
+- Se a Reitoria inclui, altera ou remove um evento de um campus em análise na Reitoria, o calendário é devolvido ao campus para revisar a contagem. Com os conselhos, a Ascom ou publicado, o calendário do campus não pode ser alterado.
 - Inclusão de eventos por dia único ou intervalo de datas, inclusive com duplo clique no dia.
 - Visualização anual e mensal.
 - Arrastar e soltar eventos.
 - Totais e validações acadêmicas.
-- Publicação da base (depois de publicada, não pode mais ser alterada), envio, aprovação, rejeição com motivo e publicação do calendário final.
+- **Fluxo do calendário** (etapas em `public/workflow.js`), com status, setor responsável e prazo de cada campus:
+  1. Reitoria publica a base; cada campus tem 30 dias para montar e enviar.
+  2. Reitoria analisa (pode devolver ao campus com motivo, 5 dias para corrigir) e envia **todos os campi** ao relator do COEPE (15 dias).
+  3. O relator aprova ou pede correção direto ao campus (5 dias); o campus reenvia ao mesmo relator.
+  4. Com todos aprovados no COEPE, a Reitoria envia ao relator do CONSUP (mesmo esquema).
+  5. Aprovado no CONSUP, o calendário vai para a Ascom, que publica campus a campus. Com todos publicados, o ano fica travado.
+- **Avisos por e-mail** a cada movimentação, para o setor que recebe o calendário, com o prazo. Ficam na caixa de saída (tela Usuários) até `MAIL_TRANSPORT` ser configurado; o envio pela API do Gmail entra em `notifications.js` (`sendWithGmail`).
 - Relatórios em CSV, comparação entre campi e impressão paisagem.
 - Auditoria gravada pelo servidor.
 - **Importar planilha** (CSV): a planilha exportada pelo sistema ou o modelo baixado na janela de importação. Mostra uma prévia com o erro de cada linha e o que já existe no ano; grava tudo ou nada, com as mesmas regras do cadastro manual.
@@ -101,9 +108,9 @@ docker compose cp calendario:/app/data/calendar.db ./backup-calendar.db
 - **Detalhe da contagem**: em cada semestre, os dias descontados e acrescentados (e por qual evento) e os dias letivos por mês.
 - **Conferência do calendário**: avisos de semestre sem início/fim, semestres sobrepostos, sábado letivo fora do sábado, eventos que não alteram a contagem, duplicados e trocas que não repõem aula. Aparecem no Dashboard e antes de publicar a base.
 - **Sugerir feriados**: feriados nacionais (inclusive Carnaval, Paixão e Corpus Christi) e o feriado estadual de MS do período, incluídos de uma vez.
-- **Histórico** de envios, aprovações e rejeições de cada campus.
+- **Histórico** de todas as etapas de cada campus.
 - **Guia de uso** em `/ajuda`, sem login, com o passo a passo da Reitoria e do Campus (link no menu e na tela de login). Ao mudar uma tela ou regra, atualize também `public/ajuda.html`.
-- **Calendário público** em `/publico`, sem login, com os calendários finais publicados e arquivo `.ics` para importar no Google Agenda.
+- **Calendário público** em `/publico`, sem login, com os calendários dos campi já publicados pela Ascom e arquivo `.ics` para importar no Google Agenda.
 - **Calendário oficial (PDF)** em `/impressao?ano=…&campus=…`: reproduz o modelo do IFMS em folhas A4 (lista por mês separada por semestre, com dias letivos, e calendário colorido com a legenda oficial). Abre pela tela Relatórios ou pela página pública; salve com "Salvar como PDF" na janela de impressão.
 - **Recesso institucional**: recesso lançado pela Reitoria na base, para todos os campi (ex.: Carnaval, emenda de feriado). O Recesso do campus continua para os recessos locais.
 - Tipos informativos, que não alteram a contagem: **Ajuste de horário**, **Prazo ou atividade** (base) e **Atividade do campus**.

@@ -136,9 +136,11 @@ section { display: grid; gap: 20px; min-width: 0; scroll-margin-top: 24px; }
 .badge.reitoria { background: var(--green-soft); color: var(--green-deep); }
 .badge.campus { background: var(--blue-soft); color: var(--blue); }
 .badge.admin { background: var(--chip); color: var(--muted); }
+.badge.conselho { background: #ede9fe; color: #5b21b6; }
+.badge.ascom { background: #fef3c7; color: #92400e; }
 
 /* Fluxo do calendário */
-.flow { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); list-style: none; margin: 0; padding: 0; counter-reset: flow; }
+.flow { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); list-style: none; margin: 0; padding: 0; counter-reset: flow; }
 .flow li {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -275,8 +277,9 @@ footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 0.92
       <li><a href="#acesso">Primeiro acesso</a></li>
       <li><a href="#reitoria">Guia da Reitoria</a></li>
       <li class="sub"><a href="#reitoria-base">Montar a base</a></li>
-      <li class="sub"><a href="#reitoria-aprovacao">Aprovar os campi</a></li>
+      <li class="sub"><a href="#reitoria-aprovacao">Analisar e enviar aos conselhos</a></li>
       <li><a href="#campus">Guia do Campus</a></li>
+      <li><a href="#conselhos">Relatores e Ascom</a></li>
       <li><a href="#regras">Regras dos dias letivos</a></li>
       <li><a href="#tipos">Tipos de evento</a></li>
       <li><a href="#relatorios">Relatórios e PDF</a></li>
@@ -289,17 +292,27 @@ footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 0.92
       <a class="back-link" href="/">← Voltar ao sistema</a>
       <span class="eyebrow">Sistema de Calendário Acadêmico IFMS</span>
       <h1>Guia de uso para a Reitoria e os campi</h1>
-      <p class="lead">Como montar, conferir, enviar e aprovar o calendário acadêmico de cada ano letivo, do calendário base até o PDF no formato oficial.</p>
+      <p class="lead">Como montar, conferir, enviar, aprovar e publicar o calendário acadêmico de cada ano letivo, do calendário base até a publicação no site.</p>
       <div class="roles">
         <div class="role">
           <span class="badge reitoria">Reitoria</span>
-          <p>Cria o ano letivo, monta e publica o calendário base, analisa os calendários dos campi e publica o calendário final.</p>
+          <p>Cria o ano letivo, monta e publica o calendário base, analisa os calendários dos campi e os envia aos relatores do COEPE e do CONSUP.</p>
           <a href="#reitoria">Ir para o guia da Reitoria</a>
         </div>
         <div class="role">
           <span class="badge campus">Campus</span>
-          <p>Inclui os eventos do próprio campus sobre a base publicada, confere os 100 dias letivos e envia para aprovação.</p>
+          <p>Inclui os eventos do próprio campus sobre a base publicada, confere os 100 dias letivos, envia à Reitoria e faz as correções pedidas.</p>
           <a href="#campus">Ir para o guia do Campus</a>
+        </div>
+        <div class="role">
+          <span class="badge conselho">Relator (COEPE/CONSUP)</span>
+          <p>Analisa os calendários de todos os campi, aprova ou pede correção. Tem acesso por 15 dias, a partir do envio da Reitoria.</p>
+          <a href="#conselhos">Ir para o guia dos relatores</a>
+        </div>
+        <div class="role">
+          <span class="badge ascom">Ascom</span>
+          <p>Recebe os calendários aprovados no CONSUP e os publica no site, campus a campus.</p>
+          <a href="#conselhos">Ir para o guia da Ascom</a>
         </div>
         <div class="role">
           <span class="badge admin">Administrador (TI)</span>
@@ -312,13 +325,15 @@ footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 0.92
     <section id="visao-geral" aria-labelledby="t-visao">
       <h2 id="t-visao">Como funciona</h2>
       <div class="prose">
-        <p>Cada ano letivo passa pelas etapas abaixo, nesta ordem. A Reitoria define o que vale para todos os campi; cada campus acrescenta o que é só dele; a Reitoria aprova; e o calendário final fica disponível para alunos e servidores.</p>
+        <p>Cada ano letivo passa pelas etapas abaixo, nesta ordem. A tela <strong>Fluxo</strong> mostra, para cada campus, a etapa, com quem está o calendário e o prazo. A cada movimentação, o setor que recebe o calendário é avisado por e-mail, com o prazo.</p>
       </div>
       <ol class="flow">
-        <li><span class="badge reitoria">Reitoria</span><strong>Cria o ano letivo</strong><p>Período do ano, podendo copiar os eventos do ano anterior.</p></li>
         <li><span class="badge reitoria">Reitoria</span><strong>Monta e publica a base</strong><p>Feriados, férias, recessos, início e fim das aulas. Depois de publicada, a base não muda mais.</p></li>
-        <li><span class="badge campus">Campus</span><strong>Monta e envia</strong><p>Feriados municipais, recessos, sábados letivos e trocas, até fechar 100 dias por semestre.</p></li>
-        <li><span class="badge reitoria">Reitoria</span><strong>Aprova e publica o final</strong><p>Aprova ou rejeita cada campus. Com todos aprovados, publica o calendário final.</p></li>
+        <li><span class="badge campus">Campus · 30 dias</span><strong>Monta e envia à Reitoria</strong><p>Feriados municipais, recessos, sábados letivos e trocas, até fechar 100 dias por semestre.</p></li>
+        <li><span class="badge reitoria">Reitoria</span><strong>Analisa e envia ao COEPE</strong><p>Pode devolver ao campus com motivo (5 dias para corrigir). Com todos os campi prontos, envia todos ao relator do COEPE.</p></li>
+        <li><span class="badge conselho">Relator do COEPE · 15 dias</span><strong>Aprova ou pede correção</strong><p>A correção vai direto ao campus, que tem 5 dias para corrigir e reenviar ao mesmo relator.</p></li>
+        <li><span class="badge conselho">Relator do CONSUP · 15 dias</span><strong>Mesmo esquema do COEPE</strong><p>A Reitoria envia quando todos os campi forem aprovados no COEPE.</p></li>
+        <li><span class="badge ascom">Ascom</span><strong>Publica no site</strong><p>Cada campus aprovado no CONSUP é publicado e passa a aparecer na página pública.</p></li>
       </ol>
     </section>
 
@@ -407,29 +422,35 @@ footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 0.92
         </li>
       </ol>
 
-      <h3 id="reitoria-aprovacao">Analisar os campi e publicar o calendário final</h3>
+      <h3 id="reitoria-aprovacao">Analisar os campi e enviar aos conselhos</h3>
       <ol class="steps track-reitoria">
         <li>
-          <h3>Acompanhe os envios</h3>
+          <h3>Acompanhe os campi</h3>
           <div class="body">
-            <div class="where">Onde: <span class="ui">Aprovação</span></div>
-            <p>A tabela mostra o status de cada campus: <em>Em edição</em>, <em>Pendente</em> (enviado), <em>Aprovado</em> ou <em>Rejeitado</em>. Use <span class="ui">Ver calendário</span> para abrir o calendário do campus e <span class="ui">Histórico</span> para ver cada envio e decisão.</p>
+            <div class="where">Onde: <span class="ui">Fluxo</span></div>
+            <p>O topo da tela conta quantos campi há em cada etapa. A tabela mostra, para cada campus, o status, com quem está (campus, Reitoria, relator ou Ascom) e o prazo: em laranja quando faltam até 2 dias, em vermelho quando está atrasado. Use <span class="ui">Ver calendário</span> para abrir o calendário do campus e <span class="ui">Histórico</span> para ver cada etapa.</p>
             <p>Em <span class="ui">Relatórios</span> <span class="arrow">→</span> <span class="ui">Comparar campi</span>, os dias letivos de todos os campi aparecem lado a lado, com os valores fora da regra em vermelho.</p>
           </div>
         </li>
         <li>
-          <h3>Aprove ou rejeite</h3>
+          <h3>Devolva ao campus, se precisar</h3>
           <div class="body">
-            <p>Em cada campus pendente, clique em <span class="ui">Aprovar</span> ou <span class="ui">Rejeitar</span>. A rejeição pede um <strong>motivo</strong>, que o campus verá na tela dele para corrigir e enviar de novo.</p>
-            <p>Para devolver um campus já aprovado, use <span class="ui">Reabrir</span>.</p>
-            <div class="callout tip"><strong>Bom saber</strong><p>Se a Reitoria incluir, alterar ou remover um evento de um campus já enviado ou aprovado, esse campus volta sozinho para <em>Em edição</em>, porque a contagem dele pode ter mudado. O sistema avisa antes de salvar.</p></div>
+            <p>Num campus <em>Em análise na Reitoria</em>, clique em <span class="ui">Devolver ao campus</span> e escreva o <strong>motivo</strong>. O campus recebe um e-mail e tem 5 dias para corrigir e enviar de novo.</p>
+            <div class="callout tip"><strong>Bom saber</strong><p>Se a Reitoria incluir, alterar ou remover um evento de um campus em análise, ele é devolvido sozinho ao campus, porque a contagem pode ter mudado. Com os conselhos, a Ascom ou já publicado, o calendário do campus não pode ser alterado.</p></div>
           </div>
         </li>
         <li>
-          <h3>Publique o calendário final</h3>
+          <h3>Envie todos os campi ao relator do COEPE</h3>
           <div class="body">
-            <div class="where">Onde: <span class="ui">Aprovação</span> <span class="arrow">→</span> <span class="ui">Publicar calendário final</span></div>
-            <p>O botão só é liberado quando <strong>todos os 13 campi</strong> estiverem aprovados. Com o calendário final publicado, ninguém edita mais os eventos, e ele aparece na página pública do sistema. Para fazer um ajuste, use <span class="ui">Reabrir calendário</span>.</p>
+            <div class="where">Onde: <span class="ui">Fluxo</span> <span class="arrow">→</span> painel <strong>COEPE</strong> <span class="arrow">→</span> <span class="ui">Enviar todos ao relator do COEPE</span></div>
+            <p>O botão é liberado quando <strong>todos os 13 campi</strong> estiverem <em>Em análise na Reitoria</em>. Informe o e-mail @ifms.edu.br do relator: ele recebe um aviso e passa a entrar no sistema por 15 dias, só para este ano letivo.</p>
+            <p>Se o relator precisar de mais tempo, use <span class="ui">Prorrogar prazo</span>: o acesso dele acompanha o novo prazo.</p>
+          </div>
+        </li>
+        <li>
+          <h3>Envie ao relator do CONSUP</h3>
+          <div class="body">
+            <p>Quando todos os campi estiverem <em>Aprovado no COEPE</em> (a Reitoria recebe um e-mail), use <span class="ui">Enviar todos ao relator do CONSUP</span> no painel CONSUP. Funciona igual ao COEPE. O que o CONSUP aprova vai direto para a Ascom publicar.</p>
           </div>
         </li>
       </ol>
@@ -472,21 +493,49 @@ footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 0.92
           </div>
         </li>
         <li>
-          <h3>Envie para aprovação</h3>
+          <h3>Envie à Reitoria</h3>
           <div class="body">
-            <div class="where">Onde: <span class="ui">Calendário anual</span> <span class="arrow">→</span> <span class="ui">Enviar aprovação</span></div>
-            <p>O envio só é aceito com os 100 dias em todos os semestres. Depois de enviado, o calendário fica <em>Pendente</em> e não pode ser editado até a resposta da Reitoria.</p>
+            <div class="where">Onde: <span class="ui">Calendário anual</span> <span class="arrow">→</span> <span class="ui">Enviar à Reitoria</span></div>
+            <p>O campus tem <strong>30 dias</strong>, a partir da publicação da base, para enviar. O prazo aparece no Dashboard. O envio só é aceito com os 100 dias em todos os semestres. Depois de enviado, o calendário não pode ser editado, a não ser que volte para correção.</p>
           </div>
         </li>
         <li>
-          <h3>Acompanhe a resposta</h3>
+          <h3>Acompanhe e corrija quando pedirem</h3>
           <div class="body">
+            <p>O Dashboard mostra em que etapa está o calendário e o prazo. O campus recebe um e-mail quando precisa agir:</p>
             <ul>
-              <li><strong>Aprovado</strong>: não há mais nada a fazer.</li>
-              <li><strong>Rejeitado</strong>: o motivo aparece no Dashboard. Corrija e envie de novo.</li>
-              <li><strong>Em edição</strong> de novo: a Reitoria reabriu o calendário ou mudou um evento do campus. O motivo aparece no Dashboard; confira a contagem e envie de novo.</li>
+              <li><strong>Devolvido pela Reitoria</strong>: o motivo aparece no Dashboard. Corrija e envie de novo à Reitoria, em até 5 dias.</li>
+              <li><strong>Correção pedida pelo COEPE</strong> ou <strong>pelo CONSUP</strong>: o relator descreve o que corrigir. Corrija em até 5 dias e clique em <span class="ui">Reenviar ao relator</span>: o calendário volta direto ao mesmo relator, sem passar pela Reitoria.</li>
+              <li><strong>Publicado</strong>: a Ascom publicou o calendário do campus no site.</li>
             </ul>
-            <p>O botão <span class="ui">Histórico</span>, na tela Aprovação, mostra cada envio e decisão.</p>
+            <p>O botão <span class="ui">Histórico</span>, na tela Fluxo, mostra cada etapa.</p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section id="conselhos" aria-labelledby="t-conselhos">
+      <h2 id="t-conselhos">Guia dos relatores e da Ascom</h2>
+      <ol class="steps track-reitoria">
+        <li>
+          <h3>Relator: entre com a conta institucional</h3>
+          <div class="body">
+            <p>Quando a Reitoria envia o calendário ao conselho, o relator recebe um e-mail e passa a entrar no sistema com a conta Google @ifms.edu.br indicada. O acesso vale até o fim do prazo da análise (15 dias, ou mais se a Reitoria prorrogar); depois disso o login é recusado.</p>
+          </div>
+        </li>
+        <li>
+          <h3>Relator: aprove ou peça correção</h3>
+          <div class="body">
+            <div class="where">Onde: <span class="ui">Fluxo</span></div>
+            <p>Use <span class="ui">Ver calendário</span> para conferir cada campus (Calendário anual, Visão mensal, Eventos e Relatórios ficam disponíveis, sem edição). Em cada campus, clique em <span class="ui">Aprovar</span> ou <span class="ui">Pedir correção</span>. O pedido de correção vai direto ao campus, com cópia para a Reitoria; quando o campus reenviar, o calendário volta para você.</p>
+            <p>Para aprovar de uma vez todos os campi que estão com você, use <span class="ui">Aprovar os campi pendentes</span> no painel do conselho.</p>
+          </div>
+        </li>
+        <li>
+          <h3>Ascom: publique no site</h3>
+          <div class="body">
+            <div class="where">Onde: <span class="ui">Fluxo</span> <span class="arrow">→</span> <span class="ui">Publicar</span></div>
+            <p>Os calendários aprovados no CONSUP chegam à Ascom com um aviso por e-mail. Confira, publique no site do IFMS e clique em <span class="ui">Publicar</span>: o campus passa a aparecer na página pública do sistema (/publico) e no arquivo .ics. Com todos os campi publicados, o ano letivo fica travado.</p>
           </div>
         </li>
       </ol>
@@ -545,7 +594,7 @@ footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 0.92
             <tr><td><strong>Calendário oficial (PDF)</strong></td><td>Abre o calendário no formato do IFMS: lista por mês separada por semestre, com os dias letivos, e o calendário colorido com a legenda. Na janela de impressão, escolha <em>Salvar como PDF</em>, papel A4 e margens <em>Nenhuma</em>.</td></tr>
             <tr><td><strong>Baixar planilha (CSV)</strong></td><td>Todos os eventos numa planilha que abre no Excel e no LibreOffice.</td></tr>
             <tr><td><strong>Comparar campi</strong></td><td>Dias letivos de cada campus por curso e semestre, e o status de cada um (só Reitoria).</td></tr>
-            <tr><td><strong>Página pública</strong></td><td>Depois do calendário final publicado, alunos e servidores consultam em <strong>/publico</strong>, sem login, e importam no Google Agenda pelo arquivo .ics.</td></tr>
+            <tr><td><strong>Página pública</strong></td><td>Cada campus publicado pela Ascom aparece em <strong>/publico</strong>, sem login, para alunos e servidores consultarem e importarem no Google Agenda pelo arquivo .ics.</td></tr>
           </tbody>
         </table>
       </div>
@@ -572,8 +621,8 @@ footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 0.92
             <p>Veja qual destes casos se aplica:</p>
             <ul>
               <li>É um evento da base e a base já foi publicada: não pode mais ser alterado.</li>
-              <li>O calendário do campus está <em>Pendente</em> ou <em>Aprovado</em>: aguarde a resposta ou peça à Reitoria para reabrir.</li>
-              <li>O calendário final foi publicado: só a Reitoria pode reabri-lo.</li>
+              <li>O calendário do campus foi enviado e está com a Reitoria, um relator ou a Ascom: aguarde. Ele volta para edição se a Reitoria devolver ou um relator pedir correção.</li>
+              <li>O calendário já foi publicado: só o Administrador pode reabri-lo.</li>
             </ul>
           </div>
         </details>

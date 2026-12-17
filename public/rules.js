@@ -49,7 +49,8 @@ const calendarRules = (() => {
   const blockingTypes = ["Férias Docentes", "Planejamento", "Feriado Nacional", "Feriado Estadual", "Feriado Municipal", "Recesso", "Recesso institucional"];
   // Nomes antigos de tipos, convertidos ao ler dados gravados antes da mudança.
   const renamedTypes = { "Feriado Estadual/Local": "Feriado Estadual" };
-  const editableStatuses = ["Em edição", "Rejeitado"];
+  // Etapas em que o campus altera o calendário (as mesmas de public/workflow.js).
+  const editableStatuses = ["Em edição", "Devolvido pela Reitoria", "Correção pedida pelo COEPE", "Correção pedida pelo CONSUP"];
 
   // Datas em UTC para dar o mesmo resultado no navegador e no servidor, em qualquer fuso.
   function weekday(isoDate) {

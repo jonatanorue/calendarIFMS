@@ -2,7 +2,12 @@
 // Todas as regras de permissão são conferidas aqui; o navegador só esconde botões.
 const campuses = require("./public/campuses.js");
 const rules = require("./public/rules.js");
+const workflow = require("./public/workflow.js");
 const db = require("./db");
+const { notify } = require("./notifications");
+
+const S = Object.fromEntries(Object.entries(workflow.statuses).map(([key, config]) => [key, config.label]));
+const institutionalEmailPattern = /^[a-z0-9._%+-]+@ifms\.edu\.br$/;
 
 const isoDatePattern = /^\d{4}-\d{2}-\d{2}$/;
 const courses = ["", ...Object.keys(rules.courseRules)];
@@ -50,21 +55,34 @@ function shiftDate(isoDate, years) {
   return `${targetYear}-${String(month).padStart(2, "0")}-${String(Math.min(day, lastDay)).padStart(2, "0")}`;
 }
 
-function loadYear(id) {
+// O relator só enxerga os anos em que foi indicado para algum conselho.
+function loadYear(id, user = null) {
   const year = db.getYear(id);
-  if (!year) throw new ApiError(404, "Ano letivo não encontrado.");
+  if (!year || (user?.role === "RELATOR" && !db.relatorYearIds(user.email).includes(year.id))) throw new ApiError(404, "Ano letivo não encontrado.");
   return year;
+}
+
+// Monta e grava os e-mails de uma movimentação (ver notifications.js).
+function notifyFlow(year, message) {
+  notify({ yearId: year.id, yearLabel: yearLabel(year), ...message });
 }
 
 // O que cada perfil enxerga: o campus vê só os eventos e o status dele.
 function yearPayload(yearId, user) {
-  const year = loadYear(yearId);
+  const year = loadYear(yearId, user);
   let events = db.listEvents(yearId);
   let campusStatus = db.getCampusStatuses(yearId);
   if (user.role === "CAMPUS") {
     events = rules.eventsForCampus(events, user.campus);
     campusStatus = { [user.campus]: campusStatus[user.campus] };
   }
+  // Relatores de cada conselho; o campus vê só o conselho e o prazo, sem o e-mail do relator.
+  const councils = Object.fromEntries(
+    Object.entries(db.getCouncilReviews(yearId)).map(([council, review]) => [
+      council,
+      user.role === "CAMPUS" ? { deadline: review.deadline } : review,
+    ]),
+  );
   return {
     id: year.id,
     calendar: { start: year.start, end: year.end },
@@ -72,6 +90,8 @@ function yearPayload(yearId, user) {
     finalPublished: year.finalPublished,
     events,
     campusStatus,
+    councils,
+    today: db.today(),
   };
 }
 
@@ -144,8 +164,14 @@ function assertCanWriteEvent(user, year, event, { isNew }) {
     if (!rules.editableStatuses.includes(status)) throw new ApiError(409, "O calendário do campus foi enviado ou aprovado e não pode ser alterado.");
     return;
   }
+  if (!isReitoria(user)) throw new ApiError(403, "Seu perfil não altera eventos.");
   if (user.role === "REITORIA" && isNew && !rules.eventTypes[event.type].addableByReitoria) {
     throw new ApiError(403, "No calendário do campus, a Reitoria inclui apenas feriados municipais.");
+  }
+  // Com os conselhos, a Ascom ou já publicado, o calendário do campus não muda.
+  const { status } = db.getCampusStatuses(year.id)[event.campus] || {};
+  if (status && !rules.editableStatuses.includes(status) && status !== S.EDITING && status !== S.REITORIA) {
+    throw new ApiError(409, `O calendário de ${event.campus} está na etapa "${status}" e não pode ser alterado agora.`);
   }
 }
 
@@ -178,78 +204,276 @@ function createYear(body, user) {
   return { status: 201, body: { year: yearPayload(year.id, user), copied: events.length, skipped } };
 }
 
+function setStatus(year, user, campus, status, { reason = "", submitted = false, deadline } = {}) {
+  const current = db.getCampusStatuses(year.id)[campus];
+  const due = deadline === undefined ? workflow.deadlineFor(status, db.today()) : deadline;
+  db.setCampusStatus(year.id, campus, { status, reason, deadline: due, submitted }, user.email);
+  audit(user, year, "Status alterado", `${campus}: ${current.status}`, `${campus}: ${status}${reason ? ` (${reason})` : ""}`);
+  return due;
+}
+
 function publishBase(year, user) {
   requireReitoria(user);
   if (year.basePublished) throw new ApiError(409, "O calendário base já está publicado.");
   db.setYearFlags(year.id, { basePublished: true });
   audit(user, year, "Calendário base publicado", "Em edição", "Publicado (não pode mais ser alterado)");
+  // Começa o prazo dos campi para montar o calendário.
+  const deadline = workflow.deadlineFor(S.EDITING, db.today());
+  campuses.forEach((campus) => {
+    db.setCampusStatus(year.id, campus, { status: S.EDITING, deadline }, user.email);
+    notifyFlow(year, {
+      sector: "CAMPUS",
+      campus,
+      subject: `${campus}: base publicada, monte o calendário do campus`,
+      lines: [
+        `A Reitoria publicou o calendário base ${yearLabel(year)}.`,
+        `Inclua os eventos do campus ${campus} (feriados municipais, recessos, sábados letivos, trocas) e envie o calendário à Reitoria.`,
+      ],
+      deadline,
+    });
+  });
 }
 
-function setFinalPublication(year, user, published) {
-  requireReitoria(user);
-  if (published) {
-    if (year.finalPublished) throw new ApiError(409, "O calendário final já está publicado.");
-    const statuses = db.getCampusStatuses(year.id);
-    if (!year.basePublished || !campuses.every((campus) => statuses[campus]?.status === "Aprovado")) {
-      throw new ApiError(409, "Publique a base e aprove todos os campi antes de publicar o calendário final.");
-    }
-  } else if (!year.finalPublished) {
-    throw new ApiError(409, "O calendário final não está publicado.");
-  }
-  db.setYearFlags(year.id, { finalPublished: published });
-  audit(user, year, published ? "Calendário final publicado" : "Calendário final reaberto", published ? "Em ajustes" : "Publicado", published ? "Publicado" : "Em ajustes");
+function campusStatus(year, campus) {
+  if (!campuses.includes(campus)) throw new ApiError(404, "Campus não encontrado.");
+  return db.getCampusStatuses(year.id)[campus];
 }
 
+// Campus envia à Reitoria (primeira vez ou depois de devolvido) ou reenvia ao relator que pediu a correção.
 function submitCampus(year, user, campus) {
   if (!(user.role === "ADMIN" || (user.role === "CAMPUS" && user.campus === campus))) {
     throw new ApiError(403, "Você só pode enviar o calendário do seu campus.");
   }
-  if (year.finalPublished) throw new ApiError(409, "O calendário final está publicado.");
   if (!year.basePublished) throw new ApiError(409, "Aguarde a Reitoria publicar o calendário base.");
-  const current = db.getCampusStatuses(year.id)[campus];
-  if (!rules.editableStatuses.includes(current.status)) throw new ApiError(409, "Este calendário já foi enviado ou aprovado.");
+  const current = campusStatus(year, campus);
+  if (!rules.editableStatuses.includes(current.status)) throw new ApiError(409, `O calendário está na etapa "${current.status}" e não pode ser enviado agora.`);
   const events = rules.eventsForCampus(db.listEvents(year.id), campus);
   if (!rules.meetsSchoolDayRules(events)) {
     throw new ApiError(409, "Envio bloqueado: cada semestre precisa ter exatamente 100 dias letivos em cada curso.");
   }
-  db.setCampusStatus(year.id, campus, { status: "Pendente" }, user.email);
-  audit(user, year, "Calendário enviado para aprovação", `${campus}: ${current.status}`, `${campus}: Pendente`);
+  const council = workflow.configOf(current.status).council;
+  if (!council) {
+    setStatus(year, user, campus, S.REITORIA, { submitted: true });
+    notifyFlow(year, {
+      sector: "REITORIA",
+      subject: `${campus} enviou o calendário para análise`,
+      lines: [`O campus ${campus} enviou o calendário ${yearLabel(year)} para a análise da Reitoria.`],
+    });
+    return;
+  }
+  // Reenvio ao mesmo relator, com o prazo que ele já tinha (a Reitoria pode prorrogar).
+  const review = db.getCouncilReviews(year.id)[council];
+  const target = workflow.councils[council].review;
+  setStatus(year, user, campus, S[target], { submitted: true, deadline: review.deadline });
+  notifyFlow(year, {
+    sector: council,
+    email: review.relatorEmail,
+    subject: `${campus} reenviou o calendário corrigido`,
+    lines: [`O campus ${campus} corrigiu o calendário ${yearLabel(year)} conforme pedido pelo relator do ${council} e o reenviou para análise.`],
+    deadline: review.deadline,
+  });
+  notifyFlow(year, {
+    sector: "REITORIA",
+    subject: `${campus} reenviou o calendário ao relator do ${council}`,
+    lines: [`Cópia para acompanhamento: o campus ${campus} reenviou o calendário corrigido ao relator do ${council}.`],
+  });
 }
 
+// Reitoria devolve ao campus (com motivo) durante a análise. O Administrador pode reabrir em qualquer etapa.
 function reviewCampus(year, user, campus, body) {
   requireReitoria(user);
-  if (year.finalPublished) throw new ApiError(409, "O calendário final está publicado.");
-  const current = db.getCampusStatuses(year.id)[campus];
+  const current = campusStatus(year, campus);
   const action = String(body.action || "");
-  let next;
-  let reason = "";
-  if (action === "approve" || action === "reject") {
-    if (current.status !== "Pendente") throw new ApiError(409, `${campus} não está pendente de aprovação.`);
-    next = action === "approve" ? "Aprovado" : "Rejeitado";
-    if (action === "reject") {
-      reason = String(body.reason || "").trim().slice(0, 500);
-      if (!reason) throw new ApiError(400, "Informe o motivo da rejeição.");
-    }
+  const reason = String(body.reason || "").trim().slice(0, 500);
+  if (action === "return") {
+    if (current.status !== S.REITORIA) throw new ApiError(409, `${campus} não está em análise na Reitoria.`);
+    if (!reason) throw new ApiError(400, "Informe o motivo da devolução.");
   } else if (action === "reopen") {
-    if (current.status !== "Aprovado") throw new ApiError(409, `${campus} não está aprovado.`);
-    next = "Em edição";
-    reason = "Reaberto para ajustes pela Reitoria.";
+    if (user.role !== "ADMIN") throw new ApiError(403, "Somente o Administrador reabre um calendário em outra etapa.");
+    if (rules.editableStatuses.includes(current.status)) throw new ApiError(409, `${campus} já está com o campus.`);
   } else {
     throw new ApiError(400, "Ação inválida.");
   }
-  db.setCampusStatus(year.id, campus, { status: next, reason }, user.email);
-  audit(user, year, "Status alterado", `${campus}: ${current.status}`, `${campus}: ${next}${reason ? ` (${reason})` : ""}`);
+  const text = action === "reopen" ? reason || "Reaberto pelo Administrador." : reason;
+  const deadline = setStatus(year, user, campus, S.RETURNED, { reason: text });
+  if (year.finalPublished) db.setYearFlags(year.id, { finalPublished: false });
+  notifyFlow(year, {
+    sector: "CAMPUS",
+    campus,
+    subject: `${campus}: calendário devolvido para ajustes`,
+    lines: [`A Reitoria devolveu o calendário ${yearLabel(year)} do campus ${campus} para ajustes.`, `Motivo: ${text}`, "Faça as correções e envie novamente."],
+    deadline,
+  });
 }
 
-// Quando a Reitoria mexe no calendário de um campus já enviado ou aprovado, o campus volta
-// para "Em edição": a mudança pode alterar a contagem de dias letivos e precisa ser revista.
+// Reitoria envia todos os campi ao relator do conselho, que ganha acesso até o fim do prazo.
+// Com o conselho já acionado, envia os campi que ficaram para trás (ex.: reabertos pelo Administrador).
+function sendToCouncil(year, user, council, body) {
+  requireReitoria(user);
+  const config = workflow.councils[council];
+  const email = String(body.relatorEmail || "").trim().toLowerCase();
+  if (!institutionalEmailPattern.test(email)) throw new ApiError(400, "Informe o e-mail @ifms.edu.br do relator.");
+  const existing = db.findUser(email);
+  if (existing && existing.role !== "RELATOR") throw new ApiError(409, `${email} já tem outro perfil no sistema. Indique outro e-mail para o relator.`);
+  const statuses = db.getCampusStatuses(year.id);
+  const previous = db.getCouncilReviews(year.id)[council];
+  const ready = campuses.filter((campus) => statuses[campus].status === S[config.from]);
+  if (!previous && ready.length !== campuses.length) {
+    const missing = campuses.filter((campus) => !ready.includes(campus));
+    throw new ApiError(409, `Todos os campi precisam estar em "${S[config.from]}" para enviar ao ${config.label}. Faltam: ${missing.join(", ")}.`);
+  }
+  if (!ready.length) throw new ApiError(409, `Nenhum campus está em "${S[config.from]}" para enviar ao ${config.label}.`);
+  const fresh = workflow.addDays(db.today(), config.reviewDays);
+  const deadline = previous && previous.deadline > fresh ? previous.deadline : fresh;
+  db.setCouncilReview(year.id, council, { relatorEmail: email, deadline }, user.email);
+  db.grantRelatorAccess(email, deadline, user.email);
+  ready.forEach((campus) => setStatus(year, user, campus, S[config.review], { deadline }));
+  // Quem já está com o relator acompanha o prazo e o relator atual.
+  campuses
+    .filter((campus) => statuses[campus].status === S[config.review])
+    .forEach((campus) => db.setCampusStatus(year.id, campus, { status: S[config.review], deadline }, user.email));
+  audit(user, year, `Enviado ao relator do ${config.label}`, "-", `${email} · ${ready.length} campus(i) · prazo ${formatDate(deadline)}`);
+  notifyFlow(year, {
+    sector: council,
+    email,
+    subject: `Calendário para análise do relator do ${config.label}`,
+    lines: [
+      `Você foi indicado(a) como relator(a) do ${config.label} para o calendário acadêmico ${yearLabel(year)}.`,
+      `${ready.length === campuses.length ? `Os calendários dos ${campuses.length} campi estão` : `O calendário de ${ready.join(", ")} está`} disponível para análise. Entre no sistema com sua conta Google institucional (${email}).`,
+      "Para cada campus, aprove ou peça correção; os pedidos de correção vão direto ao campus.",
+      `Seu acesso fica liberado até ${formatDate(deadline)}.`,
+    ],
+    deadline,
+  });
+  ready.forEach((campus) =>
+    notifyFlow(year, {
+      sector: "CAMPUS",
+      campus,
+      subject: `${campus}: calendário enviado ao relator do ${config.label}`,
+      lines: [`A Reitoria enviou o calendário ${yearLabel(year)} do campus ${campus} ao relator do ${config.label}. Se houver correções, o campus receberá o pedido.`],
+    }),
+  );
+}
+
+// Prorroga a análise do conselho (e o acesso do relator) por mais alguns dias.
+function extendCouncil(year, user, council, body) {
+  requireReitoria(user);
+  const review = db.getCouncilReviews(year.id)[council];
+  if (!review) throw new ApiError(409, `O calendário ainda não foi enviado ao ${council}.`);
+  const days = Number(body.days);
+  if (!Number.isInteger(days) || days < 1 || days > 30) throw new ApiError(400, "Informe de 1 a 30 dias de prorrogação.");
+  const from = review.deadline > db.today() ? review.deadline : db.today();
+  const deadline = workflow.addDays(from, days);
+  db.extendCouncilReview(year.id, council, deadline);
+  db.grantRelatorAccess(review.relatorEmail, deadline, user.email);
+  const statuses = db.getCampusStatuses(year.id);
+  const reviewStatus = S[workflow.councils[council].review];
+  campuses
+    .filter((campus) => statuses[campus].status === reviewStatus)
+    .forEach((campus) => db.setCampusStatus(year.id, campus, { status: reviewStatus, deadline }, user.email));
+  audit(user, year, `Prazo do ${council} prorrogado`, formatDate(review.deadline), formatDate(deadline));
+  notifyFlow(year, {
+    sector: council,
+    email: review.relatorEmail,
+    subject: `Prazo do ${council} prorrogado`,
+    lines: [`A Reitoria prorrogou o prazo da análise do ${council} do calendário ${yearLabel(year)}. Seu acesso fica liberado até ${formatDate(deadline)}.`],
+    deadline,
+  });
+}
+
+// Relator aprova o campus ou pede correção (que vai direto ao campus).
+function councilDecision(year, user, campus, body) {
+  const current = campusStatus(year, campus);
+  const council = workflow.configOf(current.status)?.council;
+  const reviewKey = workflow.keyOf(current.status);
+  if (!council || reviewKey !== workflow.councils[council].review) throw new ApiError(409, `${campus} não está com relator de conselho.`);
+  const review = db.getCouncilReviews(year.id)[council];
+  const isRelator = user.role === "RELATOR" && review?.relatorEmail === user.email;
+  if (!isRelator && user.role !== "ADMIN") throw new ApiError(403, `Somente o relator do ${council} analisa este calendário.`);
+  const config = workflow.councils[council];
+  const action = String(body.action || "");
+  if (action === "fix") {
+    const reason = String(body.reason || "").trim().slice(0, 1000);
+    if (!reason) throw new ApiError(400, "Descreva as correções necessárias.");
+    const deadline = setStatus(year, user, campus, S[config.fix], { reason });
+    notifyFlow(year, {
+      sector: "CAMPUS",
+      campus,
+      subject: `${campus}: correção pedida pelo relator do ${council}`,
+      lines: [
+        `O relator do ${council} pediu correções no calendário ${yearLabel(year)} do campus ${campus}:`,
+        reason,
+        `Faça as correções e reenvie: o calendário volta direto ao relator do ${council}.`,
+      ],
+      deadline,
+    });
+    notifyFlow(year, {
+      sector: "REITORIA",
+      subject: `${campus}: correção pedida pelo relator do ${council}`,
+      lines: [`Cópia para acompanhamento: o relator do ${council} pediu correções ao campus ${campus}.`, reason],
+      deadline,
+    });
+    return;
+  }
+  if (action !== "approve") throw new ApiError(400, "Ação inválida.");
+  setStatus(year, user, campus, S[config.approved], { reason: "" });
+  if (council === "CONSUP") {
+    notifyFlow(year, {
+      sector: "ASCOM",
+      subject: `${campus}: calendário aprovado, pronto para publicação`,
+      lines: [`O calendário ${yearLabel(year)} do campus ${campus} foi aprovado pelo relator do CONSUP. Confira e publique no site.`],
+    });
+    return;
+  }
+  const statuses = db.getCampusStatuses(year.id);
+  if (campuses.every((item) => statuses[item].status === S[config.approved])) {
+    notifyFlow(year, {
+      sector: "REITORIA",
+      subject: `${config.label}: todos os campi aprovados`,
+      lines: [`O relator do ${config.label} aprovou o calendário ${yearLabel(year)} de todos os campi. Já é possível enviar ao relator do CONSUP.`],
+    });
+  }
+}
+
+// Ascom publica o calendário do campus no site; com todos publicados, o ano fica travado.
+function publishCampus(year, user, campus) {
+  if (user.role !== "ASCOM" && user.role !== "ADMIN") throw new ApiError(403, "Somente a Ascom publica o calendário.");
+  const current = campusStatus(year, campus);
+  if (current.status !== S.ASCOM) throw new ApiError(409, `${campus} não está com a Ascom.`);
+  setStatus(year, user, campus, S.PUBLISHED);
+  const statuses = db.getCampusStatuses(year.id);
+  if (campuses.every((item) => statuses[item].status === S.PUBLISHED)) {
+    db.setYearFlags(year.id, { finalPublished: true });
+    audit(user, year, "Calendário final publicado", "Em análise", "Todos os campi publicados");
+  }
+  notifyFlow(year, {
+    sector: "CAMPUS",
+    campus,
+    subject: `${campus}: calendário publicado`,
+    lines: [`A Ascom publicou o calendário ${yearLabel(year)} do campus ${campus}.`],
+  });
+  notifyFlow(year, {
+    sector: "REITORIA",
+    subject: `${campus}: calendário publicado pela Ascom`,
+    lines: [`A Ascom publicou o calendário ${yearLabel(year)} do campus ${campus}.`],
+  });
+}
+
+// Quando a Reitoria mexe no calendário de um campus que está em análise na Reitoria, ele volta
+// ao campus: a mudança pode alterar a contagem de dias letivos e precisa ser revista.
 function reopenAfterReitoriaChange(year, user, campus, description) {
   if (user.role === "CAMPUS" || !campus) return null;
   const current = db.getCampusStatuses(year.id)[campus];
-  if (!current || !["Pendente", "Aprovado"].includes(current.status)) return null;
-  const reason = `Reaberto automaticamente: a Reitoria ${description}. Revise a contagem e envie novamente.`;
-  db.setCampusStatus(year.id, campus, { status: "Em edição", reason }, user.email);
-  audit(user, year, "Status alterado", `${campus}: ${current.status}`, `${campus}: Em edição (${reason})`);
+  if (!current || current.status !== S.REITORIA) return null;
+  const reason = `Devolvido automaticamente: a Reitoria ${description}. Revise a contagem e envie novamente.`;
+  const deadline = setStatus(year, user, campus, S.RETURNED, { reason });
+  notifyFlow(year, {
+    sector: "CAMPUS",
+    campus,
+    subject: `${campus}: calendário devolvido após alteração da Reitoria`,
+    lines: [reason],
+    deadline,
+  });
   return campus;
 }
 
@@ -332,7 +556,7 @@ function deleteYear(year, user) {
   audit(user, year, "Ano letivo excluído", `${yearLabel(year)} · ${total} evento(s)`, "-");
 }
 
-// Rotas: /api/years, /api/years/:id, /api/years/:id/{publish-base,final,events[/:eventId],campus/:campus/{submit,review}}, /api/audit
+// Rotas: /api/years, /api/years/:id, /api/years/:id/{publish-base,events[/:eventId],campus/:campus/{submit,review,council,publish},council/:council/{send,extend}}, /api/audit
 async function handleCalendarApi(req, res, url, user, { sendJson, readJson }) {
   const parts = url.pathname.split("/").slice(2).map((part) => {
     try {
@@ -352,14 +576,18 @@ async function handleCalendarApi(req, res, url, user, { sendJson, readJson }) {
   if (parts[0] !== "years") throw new ApiError(404, "Rota não encontrada.");
 
   if (parts.length === 1) {
-    if (method === "GET") return sendJson(res, 200, db.listYears().map(({ id, start, end, basePublished, finalPublished }) => ({ id, calendar: { start, end }, basePublished, finalPublished })));
+    if (method === "GET") {
+      const allowed = user.role === "RELATOR" ? new Set(db.relatorYearIds(user.email)) : null;
+      const years = db.listYears().filter((year) => !allowed || allowed.has(year.id));
+      return sendJson(res, 200, years.map(({ id, start, end, basePublished, finalPublished }) => ({ id, calendar: { start, end }, basePublished, finalPublished })));
+    }
     if (method === "POST") {
       const result = createYear(body, user);
       return sendJson(res, result.status, result.body);
     }
   }
 
-  const year = loadYear(parts[1]);
+  const year = loadYear(parts[1], user);
   const [, , resource, resourceId, subAction] = parts;
   const respond = () => sendJson(res, 200, { year: yearPayload(year.id, user) });
 
@@ -376,9 +604,15 @@ async function handleCalendarApi(req, res, url, user, { sendJson, readJson }) {
     db.transaction(() => publishBase(year, user));
     return respond();
   }
-  if (resource === "final" && method === "POST" && parts.length === 3) {
-    db.transaction(() => setFinalPublication(year, user, Boolean(body.published)));
-    return respond();
+  if (resource === "council" && parts.length === 5 && method === "POST" && workflow.councils[resourceId]) {
+    if (subAction === "send") {
+      db.transaction(() => sendToCouncil(year, user, resourceId, body));
+      return respond();
+    }
+    if (subAction === "extend") {
+      db.transaction(() => extendCouncil(year, user, resourceId, body));
+      return respond();
+    }
   }
   if (resource === "events" && resourceId === "batch" && parts.length === 4 && method === "POST") {
     const reopened = db.transaction(() => writeEventBatch(year, user, body));
@@ -389,12 +623,9 @@ async function handleCalendarApi(req, res, url, user, { sendJson, readJson }) {
     return sendJson(res, 200, { year: yearPayload(year.id, user), reopened });
   }
   if (resource === "campus" && parts.length === 5 && method === "POST" && campuses.includes(resourceId)) {
-    if (subAction === "submit") {
-      submitCampus(year, user, resourceId);
-      return respond();
-    }
-    if (subAction === "review") {
-      reviewCampus(year, user, resourceId, body);
+    const actions = { submit: () => submitCampus(year, user, resourceId), review: () => reviewCampus(year, user, resourceId, body), council: () => councilDecision(year, user, resourceId, body), publish: () => publishCampus(year, user, resourceId) };
+    if (actions[subAction]) {
+      db.transaction(actions[subAction]);
       return respond();
     }
   }
@@ -405,9 +636,15 @@ async function handleCalendarApi(req, res, url, user, { sendJson, readJson }) {
 
 const publicEventFields = ({ id, type, title, start, end, course, semester, campus, swapDate }) => ({ id, type, title, start, end, course, semester, campus, swapDate });
 
+// Campi que a Ascom já publicou num ano.
+function publishedCampuses(yearId) {
+  const statuses = db.getCampusStatuses(yearId);
+  return campuses.filter((campus) => statuses[campus]?.status === S.PUBLISHED);
+}
+
 function publishedYear(id) {
   const year = db.getYear(id);
-  if (!year || !year.finalPublished) throw new ApiError(404, "Calendário publicado não encontrado.");
+  if (!year || !publishedCampuses(year.id).length) throw new ApiError(404, "Calendário publicado não encontrado.");
   return year;
 }
 
@@ -483,14 +720,25 @@ function handlePublicApi(req, res, url, { sendJson }) {
   });
   if (parts[0] !== "years") throw new ApiError(404, "Rota não encontrada.");
   if (parts.length === 1) {
-    return sendJson(res, 200, db.listYears().filter((year) => year.finalPublished).map(({ id, start, end }) => ({ id, calendar: { start, end } })));
+    return sendJson(
+      res,
+      200,
+      db.listYears()
+        .map((year) => ({ year, published: publishedCampuses(year.id) }))
+        .filter((item) => item.published.length)
+        .map(({ year, published }) => ({ id: year.id, calendar: { start: year.start, end: year.end }, campuses: published })),
+    );
   }
   const year = publishedYear(parts[1]);
+  const published = publishedCampuses(year.id);
   const campus = url.searchParams.get("campus") || "";
   if (campus && !campuses.includes(campus)) throw new ApiError(400, "Campus inválido.");
-  const events = rules.eventsForCampus(db.listEvents(year.id), campus).map(publicEventFields);
+  if (campus && !published.includes(campus)) throw new ApiError(404, "O calendário deste campus ainda não foi publicado.");
+  // Sem campus: a base e os eventos dos campi já publicados.
+  const all = db.listEvents(year.id);
+  const events = (campus ? rules.eventsForCampus(all, campus) : all.filter((event) => !event.campus || published.includes(event.campus))).map(publicEventFields);
   if (parts.length === 2) {
-    return sendJson(res, 200, { id: year.id, calendar: { start: year.start, end: year.end }, events });
+    return sendJson(res, 200, { id: year.id, calendar: { start: year.start, end: year.end }, campuses: published, events });
   }
   if (parts.length === 3 && parts[2] === "calendario.ics") {
     const fileName = `calendario-ifms-${yearLabel(year).replace("/", "-")}${campus ? `-${campus.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, "-").toLowerCase()}` : ""}.ics`;

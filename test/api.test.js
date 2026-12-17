@@ -173,56 +173,129 @@ test("troca de dia letivo exige o dia de reposição e mantém o total", async (
   assert.equal(graduacao.total, 100, "troca só do Técnico não afeta a Graduação");
 });
 
-test("envio, rejeição com motivo e aprovação", async () => {
-  assert.equal((await as.coxim("POST", `${Y}/campus/Coxim/submit`, {})).data.year.campusStatus.Coxim.status, "Pendente");
-  assert.equal((await as.coxim("POST", `${Y}/events`, { type: "Recesso", title: "x", start: "2027-03-01", end: "2027-03-01" })).status, 409);
-  assert.equal((await as.coxim("POST", `${Y}/campus/Coxim/review`, { action: "approve" })).status, 403);
-  assert.equal((await as.reitoria("POST", `${Y}/campus/Coxim/review`, { action: "reject", reason: " " })).status, 400);
-  await as.reitoria("POST", `${Y}/campus/Coxim/review`, { action: "reject", reason: "Conferir o recesso." });
-  assert.equal((await as.coxim("GET", Y)).data.year.campusStatus.Coxim.reason, "Conferir o recesso.");
-  await as.coxim("POST", `${Y}/campus/Coxim/submit`, {});
-  const approved = await as.reitoria("POST", `${Y}/campus/Coxim/review`, { action: "approve" });
-  assert.equal(approved.data.year.campusStatus.Coxim.status, "Aprovado");
+const plusDays = (isoDate, days) => rules.addDays(isoDate, days);
+const each = async (statuses, work) => {
+  for (const campus of Object.keys(statuses)) await work(campus, encodeURIComponent(campus));
+};
+
+test("base publicada dá 30 dias para os campi montarem o calendário", async () => {
+  const { data } = await as.reitoria("GET", Y);
+  assert.equal(data.year.campusStatus.Dourados.status, "Em edição");
+  assert.equal(data.year.campusStatus.Dourados.deadline, plusDays(data.year.today, 30));
 });
 
-test("Reitoria mexe no calendário de campus aprovado: ele volta para edição", async () => {
+test("campus envia à Reitoria, que pode devolver com motivo", async () => {
+  const sent = await as.coxim("POST", `${Y}/campus/Coxim/submit`, {});
+  assert.equal(sent.data.year.campusStatus.Coxim.status, "Em análise na Reitoria");
+  assert.equal(sent.data.year.campusStatus.Coxim.deadline, null, "a Reitoria não tem prazo");
+  assert.equal((await as.coxim("POST", `${Y}/events`, { type: "Recesso", title: "x", start: "2027-03-01", end: "2027-03-01" })).status, 409);
+  assert.equal((await as.coxim("POST", `${Y}/campus/Coxim/review`, { action: "return", reason: "x" })).status, 403);
+  assert.equal((await as.reitoria("POST", `${Y}/campus/Coxim/review`, { action: "return", reason: " " })).status, 400);
+  const returned = await as.reitoria("POST", `${Y}/campus/Coxim/review`, { action: "return", reason: "Conferir o recesso." });
+  const status = returned.data.year.campusStatus.Coxim;
+  assert.equal(status.status, "Devolvido pela Reitoria");
+  assert.equal(status.deadline, plusDays(returned.data.year.today, 5), "5 dias para corrigir");
+  assert.equal((await as.coxim("GET", Y)).data.year.campusStatus.Coxim.reason, "Conferir o recesso.");
+  assert.equal((await as.coxim("POST", `${Y}/campus/Coxim/submit`, {})).data.year.campusStatus.Coxim.status, "Em análise na Reitoria");
+});
+
+test("Reitoria mexe no calendário em análise: ele volta ao campus", async () => {
   const response = await as.reitoria("POST", `${Y}/events`, { type: "Feriado Municipal", title: "Feriado novo", start: "2027-05-04", end: "2027-05-04", campus: "Coxim" });
   assert.equal(response.status, 200);
   assert.deepEqual(response.data.reopened, ["Coxim"]);
   const status = response.data.year.campusStatus.Coxim;
-  assert.equal(status.status, "Em edição");
-  assert.match(status.reason, /Reaberto automaticamente/);
+  assert.equal(status.status, "Devolvido pela Reitoria");
+  assert.match(status.reason, /Devolvido automaticamente/);
   const holiday = response.data.year.events.find((event) => event.title === "Feriado novo");
   assert.equal((await as.coxim("DELETE", `${Y}/events/${holiday.id}`, {})).status, 200, "o campus volta a poder editar");
 });
 
-test("calendário final: só com todos aprovados, e trava tudo", async () => {
-  assert.equal((await as.reitoria("POST", `${Y}/final`, { published: true })).status, 409);
+test("COEPE: Reitoria envia todos os campi; relator tem acesso temporário e pede correção direto ao campus", async () => {
+  const send = (body) => as.reitoria("POST", `${Y}/council/COEPE/send`, body);
+  assert.equal((await send({ relatorEmail: "relator.coepe@ifms.edu.br" })).status, 409, "ainda há campi sem enviar");
   const douradosEvent = (await as.reitoria("GET", Y)).data.year.events.find((event) => event.campus === "Dourados");
   await as.reitoria("DELETE", `${Y}/events/${douradosEvent.id}`, {});
   const statuses = (await as.admin("GET", Y)).data.year.campusStatus;
-  for (const campus of Object.keys(statuses)) {
-    if (statuses[campus].status !== "Aprovado") {
-      assert.equal((await as.admin("POST", `${Y}/campus/${encodeURIComponent(campus)}/submit`, {})).status, 200, `envio de ${campus}`);
-      await as.reitoria("POST", `${Y}/campus/${encodeURIComponent(campus)}/review`, { action: "approve" });
-    }
-  }
-  assert.equal((await as.reitoria("POST", `${Y}/final`, { published: true })).data.year.finalPublished, true);
-  assert.equal((await as.admin("POST", `${Y}/events`, { type: "Feriado Municipal", title: "x", start: "2027-03-01", end: "2027-03-01", campus: "Coxim" })).status, 409);
-  assert.equal((await as.reitoria("POST", `${Y}/campus/Coxim/review`, { action: "reopen" })).status, 409);
-  assert.equal((await as.admin("DELETE", Y, {})).status, 409, "ano com calendário final não é excluído");
-  assert.equal((await as.reitoria("POST", `${Y}/final`, { published: false })).data.year.finalPublished, false);
+  await each(statuses, async (campus, path) => {
+    if (statuses[campus].status !== "Em análise na Reitoria") assert.equal((await as.admin("POST", `${Y}/campus/${path}/submit`, {})).status, 200, `envio de ${campus}`);
+  });
+  assert.equal((await as.coxim("POST", `${Y}/council/COEPE/send`, { relatorEmail: "relator.coepe@ifms.edu.br" })).status, 403);
+  assert.equal((await send({ relatorEmail: "relator@gmail.com" })).status, 400);
+  assert.equal((await send({ relatorEmail: "coxim@ifms.edu.br" })).status, 409, "e-mail com outro perfil");
+  const sent = await send({ relatorEmail: "relator.coepe@ifms.edu.br" });
+  assert.equal(sent.status, 200);
+  const deadline = plusDays(sent.data.year.today, 15);
+  assert.equal(sent.data.year.councils.COEPE.relatorEmail, "relator.coepe@ifms.edu.br");
+  assert.equal(sent.data.year.councils.COEPE.deadline, deadline);
+  assert.ok(Object.values(sent.data.year.campusStatus).every((item) => item.status === "Com o relator do COEPE" && item.deadline === deadline));
+
+  as.coepe = await login("relator.coepe@ifms.edu.br");
+  assert.deepEqual((await as.coepe("GET", "/api/years")).data.map((year) => year.id), ["2027-02-01"], "o relator vê só o ano indicado");
+  assert.equal((await as.coepe("GET", "/api/years/2028-02-01")).status, 404);
+  assert.equal(Object.keys((await as.coepe("GET", Y)).data.year.campusStatus).length > 2, true, "vê todos os campi");
+  assert.equal((await as.coepe("POST", `${Y}/events`, { type: "Feriado Municipal", title: "x", start: "2027-03-01", end: "2027-03-01", campus: "Coxim" })).status, 403);
+  assert.equal((await as.coepe("POST", `${Y}/campus/Coxim/submit`, {})).status, 403);
+  assert.equal((await as.coxim("GET", Y)).data.year.councils.COEPE.relatorEmail, undefined, "o campus não vê o e-mail do relator");
+
+  assert.equal((await as.coepe("POST", `${Y}/campus/Coxim/council`, { action: "fix", reason: "" })).status, 400);
+  assert.equal((await as.reitoria("POST", `${Y}/campus/Coxim/council`, { action: "approve" })).status, 403, "só o relator decide");
+  const fix = await as.coepe("POST", `${Y}/campus/Coxim/council`, { action: "fix", reason: "Incluir o feriado de 13/06." });
+  assert.equal(fix.data.year.campusStatus.Coxim.status, "Correção pedida pelo COEPE");
+  assert.equal(fix.data.year.campusStatus.Coxim.deadline, plusDays(fix.data.year.today, 5));
+  const resent = await as.coxim("POST", `${Y}/campus/Coxim/submit`, {});
+  assert.equal(resent.data.year.campusStatus.Coxim.status, "Com o relator do COEPE", "volta direto ao mesmo relator");
+  assert.equal(resent.data.year.campusStatus.Coxim.deadline, deadline);
+
+  assert.equal((await as.coxim("POST", `${Y}/council/COEPE/extend`, { days: 5 })).status, 403);
+  const extended = await as.reitoria("POST", `${Y}/council/COEPE/extend`, { days: 5 });
+  assert.equal(extended.data.year.councils.COEPE.deadline, plusDays(deadline, 5));
+  assert.equal(extended.data.year.campusStatus.Coxim.deadline, plusDays(deadline, 5));
+  const relator = (await as.admin("GET", "/api/users")).data.find((user) => user.email === "relator.coepe@ifms.edu.br");
+  assert.equal(relator.role, "RELATOR");
+  assert.equal(relator.accessUntil, plusDays(deadline, 5), "o acesso acompanha o prazo");
+
+  assert.equal((await as.reitoria("POST", `${Y}/council/CONSUP/send`, { relatorEmail: "relator.consup@ifms.edu.br" })).status, 409, "COEPE ainda não aprovou");
+  await each(statuses, async (campus, path) => {
+    assert.equal((await as.coepe("POST", `${Y}/campus/${path}/council`, { action: "approve" })).status, 200, `aprovação de ${campus}`);
+  });
+  assert.ok(Object.values((await as.reitoria("GET", Y)).data.year.campusStatus).every((item) => item.status === "Aprovado no COEPE"));
 });
 
-test("calendário público: só o final publicado, sem e-mails, com .ics", async () => {
+test("avisos por e-mail ficam na caixa de saída, com setor e prazo", async () => {
+  assert.equal((await as.reitoria("GET", "/api/admin/notifications")).status, 403);
+  const { data } = await as.admin("GET", "/api/admin/notifications");
+  assert.equal(data.transport, "");
+  const find = (to, text) => data.messages.find((message) => message.to === to && message.subject.includes(text));
+  const relator = find("relator.coepe@ifms.edu.br", "relator do COEPE");
+  assert.ok(relator, "relator recebe o aviso do envio");
+  assert.equal(relator.status, "pendente");
+  assert.ok(relator.deadline && relator.subject.includes("prazo"), "assunto com o prazo");
+  assert.ok(find("coxim@ifms.edu.br", "correção pedida pelo relator do COEPE"), "campus recebe o pedido de correção");
+  assert.ok(find("reitoria@ifms.edu.br", "correção pedida pelo relator do COEPE"), "Reitoria recebe cópia");
+  assert.ok(find("reitoria@ifms.edu.br", "todos os campi aprovados"), "Reitoria é avisada para enviar ao CONSUP");
+  assert.ok(find("coxim@ifms.edu.br", "base publicada"), "campus é avisado da base publicada");
+});
+
+test("CONSUP e Ascom: publicação campus a campus e calendário público", async () => {
+  assert.equal((await as.admin("POST", "/api/users", { email: "ascom@ifms.edu.br", role: "ASCOM" })).status, 201);
+  as.ascom = await login("ascom@ifms.edu.br");
+  assert.equal((await as.reitoria("POST", `${Y}/council/CONSUP/send`, { relatorEmail: "relator.consup@ifms.edu.br" })).status, 200);
+  as.consup = await login("relator.consup@ifms.edu.br");
+  assert.equal((await as.coepe("POST", `${Y}/campus/Coxim/council`, { action: "approve" })).status, 403, "o relator do COEPE não decide no CONSUP");
+  assert.equal((await as.consup("POST", `${Y}/campus/Coxim/council`, { action: "approve" })).data.year.campusStatus.Coxim.status, "Na Ascom");
+
   assert.deepEqual(await (await fetch(`${base}/api/public/years`)).json(), [], "nada publicado ainda");
   assert.equal((await fetch(`${base}/api/public/years/2027-02-01`)).status, 404);
-  assert.equal((await as.reitoria("POST", `${Y}/final`, { published: true })).status, 200);
+  assert.equal((await as.reitoria("POST", `${Y}/campus/Coxim/publish`, {})).status, 403);
+  assert.equal((await as.ascom("POST", `${Y}/campus/Dourados/publish`, {})).status, 409, "Dourados ainda está no CONSUP");
+  assert.equal((await as.ascom("POST", `${Y}/campus/Coxim/publish`, {})).data.year.campusStatus.Coxim.status, "Publicado");
 
   const years = await (await fetch(`${base}/api/public/years`)).json();
-  assert.deepEqual(years.map((year) => year.id), ["2027-02-01"]);
+  assert.deepEqual(years, [{ id: "2027-02-01", calendar: { start: "2027-02-01", end: "2028-01-30" }, campuses: ["Coxim"] }]);
+  assert.equal((await fetch(`${base}/api/public/years/2027-02-01?campus=Dourados`)).status, 404, "Dourados ainda não foi publicado");
   const all = await (await fetch(`${base}/api/public/years/2027-02-01`)).json();
   assert.ok(all.events.length > 0);
+  assert.ok(all.events.every((event) => !event.campus || event.campus === "Coxim"), "só a base e os campi publicados");
   assert.equal(JSON.stringify(all).includes("@ifms.edu.br"), false, "não expõe quem editou");
   const coxim = await (await fetch(`${base}/api/public/years/2027-02-01?campus=Coxim`)).json();
   assert.ok(coxim.events.every((event) => !event.campus || event.campus === "Coxim"));
@@ -239,6 +312,42 @@ test("calendário público: só o final publicado, sem e-mails, com .ics", async
   assert.ok(text.split("\r\n").every((line) => Buffer.byteLength(line, "utf8") <= 75), "linhas dobradas em 75 bytes");
   assert.equal((await fetch(`${base}/api/public/years`, { method: "POST" })).status, 405);
   assert.equal((await fetch(`${base}/publico`)).status, 200);
+
+  // Todos publicados: o ano fica travado.
+  const statuses = (await as.admin("GET", Y)).data.year.campusStatus;
+  await each(statuses, async (campus, path) => {
+    if (statuses[campus].status === "Com o relator do CONSUP") await as.consup("POST", `${Y}/campus/${path}/council`, { action: "approve" });
+    if (campus !== "Coxim") assert.equal((await as.ascom("POST", `${Y}/campus/${path}/publish`, {})).status, 200, `publicação de ${campus}`);
+  });
+  const final = await as.admin("GET", Y);
+  assert.equal(final.data.year.finalPublished, true);
+  assert.equal((await as.admin("POST", `${Y}/events`, { type: "Feriado Municipal", title: "x", start: "2027-03-01", end: "2027-03-01", campus: "Coxim" })).status, 409);
+  assert.equal((await as.admin("DELETE", Y, {})).status, 409, "ano com calendário final não é excluído");
+
+  // Só o Administrador reabre um campus já publicado.
+  assert.equal((await as.reitoria("POST", `${Y}/campus/Coxim/review`, { action: "reopen" })).status, 403);
+  const reopened = await as.admin("POST", `${Y}/campus/Coxim/review`, { action: "reopen" });
+  assert.equal(reopened.data.year.campusStatus.Coxim.status, "Devolvido pela Reitoria");
+  assert.equal(reopened.data.year.finalPublished, false);
+});
+
+test("campus reaberto depois dos conselhos volta a seguir o fluxo sozinho", async () => {
+  // Coxim foi reaberto com o ano já publicado: corrige, a Reitoria analisa e envia só ele ao COEPE.
+  assert.equal((await as.coxim("POST", `${Y}/campus/Coxim/submit`, {})).data.year.campusStatus.Coxim.status, "Em análise na Reitoria");
+  const sent = await as.reitoria("POST", `${Y}/council/COEPE/send`, { relatorEmail: "relator.coepe@ifms.edu.br" });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.data.year.campusStatus.Coxim.status, "Com o relator do COEPE");
+  assert.equal(sent.data.year.campusStatus.Dourados.status, "Publicado", "os outros campi não mudam");
+  assert.equal((await as.reitoria("POST", `${Y}/council/COEPE/send`, { relatorEmail: "relator.coepe@ifms.edu.br" })).status, 409, "nenhum campus pronto");
+});
+
+test("relator: o acesso termina no fim do prazo", async () => {
+  const expired = await as.admin("PUT", "/api/users/relator.coepe@ifms.edu.br", { email: "relator.coepe@ifms.edu.br", role: "RELATOR", accessUntil: "2020-01-01" });
+  assert.equal(expired.status, 200);
+  assert.equal((await as.coepe("GET", Y)).status, 401, "a sessão aberta deixa de valer");
+  const response = await fetch(`${base}/api/auth/dev`, { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"email":"relator.coepe@ifms.edu.br"}' });
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error, /acesso de relator terminou em 01\/01\/2020/);
 });
 
 test("feriados em lote: tudo ou nada", async () => {

@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { DatabaseSync } = require("node:sqlite");
+const workflow = require("./public/workflow.js");
 
 const databasePath = process.env.DATABASE_PATH || path.join(__dirname, "data", "calendar.db");
 fs.mkdirSync(path.dirname(databasePath), { recursive: true });
@@ -13,8 +14,10 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS users (
     email TEXT PRIMARY KEY,
-    role TEXT NOT NULL CHECK (role IN ('REITORIA', 'CAMPUS', 'ADMIN')),
+    role TEXT NOT NULL CHECK (role IN ('REITORIA', 'CAMPUS', 'ADMIN', 'ASCOM', 'RELATOR')),
     campus TEXT,
+    -- Relator: acesso temporário, até esta data (inclusive).
+    access_until TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     created_by TEXT NOT NULL,
     CHECK ((role = 'CAMPUS') = (campus IS NOT NULL))
@@ -59,10 +62,39 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS campus_status (
     year_id TEXT NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
     campus TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('Em edição', 'Pendente', 'Aprovado', 'Rejeitado')),
+    -- Etapas em public/workflow.js.
+    status TEXT NOT NULL,
     submitted_at TEXT,
     reason TEXT NOT NULL DEFAULT '',
+    deadline TEXT,
     PRIMARY KEY (year_id, campus)
+  );
+
+  -- Relator de cada conselho (COEPE, CONSUP) em cada ano letivo, com o prazo da análise.
+  CREATE TABLE IF NOT EXISTS council_reviews (
+    year_id TEXT NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+    council TEXT NOT NULL CHECK (council IN ('COEPE', 'CONSUP')),
+    relator_email TEXT NOT NULL,
+    sent_at TEXT NOT NULL DEFAULT (datetime('now')),
+    deadline TEXT NOT NULL,
+    sent_by TEXT NOT NULL,
+    PRIMARY KEY (year_id, council)
+  );
+
+  -- Caixa de saída: um e-mail por destinatário a cada movimentação do fluxo.
+  -- Fica "pendente" até haver um meio de envio configurado (ver notifications.js).
+  CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    year_id TEXT,
+    to_email TEXT NOT NULL,
+    sector TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    deadline TEXT,
+    status TEXT NOT NULL DEFAULT 'pendente',
+    sent_at TEXT,
+    error TEXT NOT NULL DEFAULT ''
   );
 
   CREATE TABLE IF NOT EXISTS status_history (
@@ -101,7 +133,64 @@ if (!db.prepare("PRAGMA table_info(events)").all().some((column) => column.name 
 }
 db.prepare("UPDATE events SET type = 'Feriado Estadual' WHERE type = 'Feriado Estadual/Local'").run();
 
-const userColumns = "email, role, campus, created_at AS createdAt, created_by AS createdBy";
+// Recria uma tabela com outra definição, mantendo os dados (o SQLite não altera CHECK).
+function rebuildTable(name, createSql, columns) {
+  db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    db.exec("BEGIN");
+    db.exec(createSql.replace(`CREATE TABLE ${name} (`, `CREATE TABLE ${name}_new (`));
+    db.exec(`INSERT INTO ${name}_new (${columns}) SELECT ${columns} FROM ${name}`);
+    db.exec(`DROP TABLE ${name}`);
+    db.exec(`ALTER TABLE ${name}_new RENAME TO ${name}`);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
+  }
+}
+const tableSql = (name) => db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)?.sql || "";
+
+// Perfis Ascom e Relator (com acesso até uma data).
+if (!tableSql("users").includes("'RELATOR'")) {
+  rebuildTable(
+    "users",
+    `CREATE TABLE users (
+      email TEXT PRIMARY KEY,
+      role TEXT NOT NULL CHECK (role IN ('REITORIA', 'CAMPUS', 'ADMIN', 'ASCOM', 'RELATOR')),
+      campus TEXT,
+      access_until TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      created_by TEXT NOT NULL,
+      CHECK ((role = 'CAMPUS') = (campus IS NOT NULL))
+    )`,
+    "email, role, campus, created_at, created_by",
+  );
+}
+
+// Status do fluxo novo: sem a lista fixa antiga e com o prazo da etapa.
+if (tableSql("campus_status").includes("CHECK (status IN")) {
+  rebuildTable(
+    "campus_status",
+    `CREATE TABLE campus_status (
+      year_id TEXT NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      campus TEXT NOT NULL,
+      status TEXT NOT NULL,
+      submitted_at TEXT,
+      reason TEXT NOT NULL DEFAULT '',
+      deadline TEXT,
+      PRIMARY KEY (year_id, campus)
+    )`,
+    "year_id, campus, status, submitted_at, reason",
+  );
+  const rename = db.prepare("UPDATE campus_status SET status = ? WHERE status = ?");
+  Object.entries(workflow.legacyStatuses).forEach(([old, current]) => rename.run(current, old));
+  // Anos já publicados pelo fluxo antigo: todos os campi ficam publicados.
+  db.prepare(`UPDATE campus_status SET status = '${workflow.statuses.PUBLISHED.label}' WHERE year_id IN (SELECT id FROM academic_years WHERE final_published = 1)`).run();
+}
+
+const userColumns = "email, role, campus, access_until AS accessUntil, created_at AS createdAt, created_by AS createdBy";
 
 function hashToken(token) {
   return crypto.createHash("sha256").update(token).digest("hex");
@@ -115,13 +204,24 @@ function findUser(email) {
   return db.prepare(`SELECT ${userColumns} FROM users WHERE email = ?`).get(email);
 }
 
-function createUser({ email, role, campus }, createdBy) {
-  db.prepare("INSERT INTO users (email, role, campus, created_by) VALUES (?, ?, ?, ?)").run(email, role, campus, createdBy);
+function createUser({ email, role, campus, accessUntil = null }, createdBy) {
+  db.prepare("INSERT INTO users (email, role, campus, access_until, created_by) VALUES (?, ?, ?, ?, ?)").run(email, role, campus, accessUntil, createdBy);
   return findUser(email);
 }
 
-function updateUser(originalEmail, { email, role, campus }) {
-  db.prepare("UPDATE users SET email = ?, role = ?, campus = ? WHERE email = ?").run(email, role, campus, originalEmail);
+// Relator: cria o acesso ou estende até a data indicada (nunca encurta).
+function grantRelatorAccess(email, accessUntil, by) {
+  const existing = findUser(email);
+  if (!existing) return createUser({ email, role: "RELATOR", campus: null, accessUntil }, by);
+  if (existing.role !== "RELATOR") return existing;
+  if (!existing.accessUntil || existing.accessUntil < accessUntil) {
+    db.prepare("UPDATE users SET access_until = ? WHERE email = ?").run(accessUntil, email);
+  }
+  return findUser(email);
+}
+
+function updateUser(originalEmail, { email, role, campus, accessUntil = null }) {
+  db.prepare("UPDATE users SET email = ?, role = ?, campus = ?, access_until = ? WHERE email = ?").run(email, role, campus, role === "RELATOR" ? accessUntil : null, originalEmail);
   return findUser(email);
 }
 
@@ -159,11 +259,12 @@ function createSession(email, maxAgeSeconds) {
 function findSessionUser(token) {
   return db
     .prepare(
-      `SELECT u.email, u.role, u.campus FROM sessions s
+      `SELECT u.email, u.role, u.campus, u.access_until AS accessUntil FROM sessions s
        JOIN users u ON u.email = s.email
-       WHERE s.token_hash = ? AND s.expires_at > ?`,
+       WHERE s.token_hash = ? AND s.expires_at > ?
+         AND (u.role != 'RELATOR' OR u.access_until >= ?)`,
     )
-    .get(hashToken(token), Date.now());
+    .get(hashToken(token), Date.now(), today());
 }
 
 function deleteSession(token) {
@@ -288,21 +389,73 @@ function deleteEvent(yearId, id) {
 
 function getCampusStatuses(yearId) {
   const statuses = {};
-  db.prepare("SELECT campus, status, submitted_at AS submittedAt, reason FROM campus_status WHERE year_id = ?")
+  db.prepare("SELECT campus, status, submitted_at AS submittedAt, reason, deadline FROM campus_status WHERE year_id = ?")
     .all(yearId)
-    .forEach((row) => (statuses[row.campus] = { status: row.status, submittedAt: row.submittedAt || "", reason: row.reason, history: [] }));
+    .forEach((row) => (statuses[row.campus] = { status: row.status, submittedAt: row.submittedAt || "", reason: row.reason, deadline: row.deadline || null, history: [] }));
   db.prepare("SELECT campus, status, reason, changed_by AS by, changed_at AS at FROM status_history WHERE year_id = ? ORDER BY id")
     .all(yearId)
     .forEach((row) => statuses[row.campus]?.history.push({ status: row.status, reason: row.reason, by: row.by, at: row.at }));
   return statuses;
 }
 
-function setCampusStatus(yearId, campus, { status, reason = "" }, by) {
+// deadline: prazo da nova etapa (data ou null). submitted: é uma entrega do campus
+// (envio à Reitoria ou reenvio ao relator), que atualiza o "Enviado em".
+function setCampusStatus(yearId, campus, { status, reason = "", deadline = null, submitted = false }, by) {
   transaction(() => {
-    const submittedAt = status === "Pendente" ? "datetime('now')" : "submitted_at";
-    db.prepare(`UPDATE campus_status SET status = ?, reason = ?, submitted_at = ${submittedAt} WHERE year_id = ? AND campus = ?`).run(status, reason, yearId, campus);
+    const submittedAt = submitted ? "datetime('now')" : "submitted_at";
+    db.prepare(`UPDATE campus_status SET status = ?, reason = ?, deadline = ?, submitted_at = ${submittedAt} WHERE year_id = ? AND campus = ?`).run(status, reason, deadline, yearId, campus);
     db.prepare("INSERT INTO status_history (year_id, campus, status, reason, changed_by) VALUES (?, ?, ?, ?, ?)").run(yearId, campus, status, reason, by);
   });
+}
+
+function getCouncilReviews(yearId) {
+  const reviews = {};
+  db.prepare("SELECT council, relator_email AS relatorEmail, sent_at AS sentAt, deadline, sent_by AS sentBy FROM council_reviews WHERE year_id = ?")
+    .all(yearId)
+    .forEach((row) => (reviews[row.council] = row));
+  return reviews;
+}
+
+function setCouncilReview(yearId, council, { relatorEmail, deadline }, by) {
+  db.prepare(
+    `INSERT INTO council_reviews (year_id, council, relator_email, deadline, sent_by) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (year_id, council) DO UPDATE SET relator_email = excluded.relator_email, deadline = excluded.deadline,
+       sent_by = excluded.sent_by, sent_at = datetime('now')`,
+  ).run(yearId, council, relatorEmail, deadline, by);
+}
+
+function extendCouncilReview(yearId, council, deadline) {
+  db.prepare("UPDATE council_reviews SET deadline = ? WHERE year_id = ? AND council = ?").run(deadline, yearId, council);
+}
+
+// Anos em que o e-mail é relator de algum conselho.
+function relatorYearIds(email) {
+  return db.prepare("SELECT DISTINCT year_id AS id FROM council_reviews WHERE relator_email = ?").all(email).map((row) => row.id);
+}
+
+function addNotification({ yearId = null, to, sector, subject, body, deadline = null }) {
+  db.prepare("INSERT INTO notifications (year_id, to_email, sector, subject, body, deadline) VALUES (?, ?, ?, ?, ?, ?)").run(yearId, to, sector, subject, body, deadline);
+}
+
+function listNotifications({ status = null, limit = 300 } = {}) {
+  const where = status ? "WHERE status = ?" : "";
+  const args = status ? [status, limit] : [limit];
+  return db
+    .prepare(
+      `SELECT id, created_at AS createdAt, year_id AS yearId, to_email AS "to", sector, subject, body, deadline, status, sent_at AS sentAt, error
+       FROM notifications ${where} ORDER BY id DESC LIMIT ?`,
+    )
+    .all(...args);
+}
+
+function markNotification(id, { status, error = "" }) {
+  db.prepare(`UPDATE notifications SET status = ?, error = ?, sent_at = CASE WHEN ? = 'enviado' THEN datetime('now') ELSE sent_at END WHERE id = ?`).run(status, error, status, id);
+}
+
+// Data de hoje (AAAA-MM-DD) no fuso do servidor; prazos são datas, sem hora.
+function today() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
 function addAudit({ user, yearId = null, action, oldValue = "-", newValue = "-" }) {
@@ -366,6 +519,15 @@ module.exports = {
   deleteEvent,
   getCampusStatuses,
   setCampusStatus,
+  getCouncilReviews,
+  setCouncilReview,
+  extendCouncilReview,
+  relatorYearIds,
+  grantRelatorAccess,
+  addNotification,
+  listNotifications,
+  markNotification,
+  today,
   addAudit,
   listAudit,
   listUsers,
