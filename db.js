@@ -70,10 +70,10 @@ db.exec(`
     PRIMARY KEY (year_id, campus)
   );
 
-  -- Relator de cada conselho (COEPE, CONSUP) em cada ano letivo, com o prazo da análise.
+  -- Relator de cada conselho (COEPE, COSUP) em cada ano letivo, com o prazo da análise.
   CREATE TABLE IF NOT EXISTS council_reviews (
     year_id TEXT NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
-    council TEXT NOT NULL CHECK (council IN ('COEPE', 'CONSUP')),
+    council TEXT NOT NULL CHECK (council IN ('COEPE', 'COSUP')),
     relator_email TEXT NOT NULL,
     sent_at TEXT NOT NULL DEFAULT (datetime('now')),
     deadline TEXT NOT NULL,
@@ -134,12 +134,13 @@ if (!db.prepare("PRAGMA table_info(events)").all().some((column) => column.name 
 db.prepare("UPDATE events SET type = 'Feriado Estadual' WHERE type = 'Feriado Estadual/Local'").run();
 
 // Recria uma tabela com outra definição, mantendo os dados (o SQLite não altera CHECK).
-function rebuildTable(name, createSql, columns) {
+// select: expressões lidas da tabela antiga, na ordem de columns (padrão: as mesmas colunas).
+function rebuildTable(name, createSql, columns, select = columns) {
   db.exec("PRAGMA foreign_keys = OFF");
   try {
     db.exec("BEGIN");
     db.exec(createSql.replace(`CREATE TABLE ${name} (`, `CREATE TABLE ${name}_new (`));
-    db.exec(`INSERT INTO ${name}_new (${columns}) SELECT ${columns} FROM ${name}`);
+    db.exec(`INSERT INTO ${name}_new (${columns}) SELECT ${select} FROM ${name}`);
     db.exec(`DROP TABLE ${name}`);
     db.exec(`ALTER TABLE ${name}_new RENAME TO ${name}`);
     db.exec("COMMIT");
@@ -188,6 +189,33 @@ if (tableSql("campus_status").includes("CHECK (status IN")) {
   Object.entries(workflow.legacyStatuses).forEach(([old, current]) => rename.run(current, old));
   // Anos já publicados pelo fluxo antigo: todos os campi ficam publicados.
   db.prepare(`UPDATE campus_status SET status = '${workflow.statuses.PUBLISHED.label}' WHERE year_id IN (SELECT id FROM academic_years WHERE final_published = 1)`).run();
+}
+
+// O conselho superior do IFMS é o COSUP; a primeira versão do fluxo gravou "CONSUP".
+const wrongCouncil = ["CON", "SUP"].join("");
+if (tableSql("council_reviews").includes(`'${wrongCouncil}'`)) {
+  rebuildTable(
+    "council_reviews",
+    `CREATE TABLE council_reviews (
+      year_id TEXT NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      council TEXT NOT NULL CHECK (council IN ('COEPE', 'COSUP')),
+      relator_email TEXT NOT NULL,
+      sent_at TEXT NOT NULL DEFAULT (datetime('now')),
+      deadline TEXT NOT NULL,
+      sent_by TEXT NOT NULL,
+      PRIMARY KEY (year_id, council)
+    )`,
+    "year_id, council, relator_email, sent_at, deadline, sent_by",
+    `year_id, REPLACE(council, '${wrongCouncil}', 'COSUP'), relator_email, sent_at, deadline, sent_by`,
+  );
+  const fix = (table, column) => db.prepare(`UPDATE ${table} SET ${column} = REPLACE(${column}, ?, 'COSUP') WHERE ${column} LIKE ?`).run(wrongCouncil, `%${wrongCouncil}%`);
+  fix("campus_status", "status");
+  fix("campus_status", "reason");
+  fix("status_history", "status");
+  fix("notifications", "sector");
+  fix("notifications", "subject");
+  fix("notifications", "body");
+  fix("audit", "action");
 }
 
 const userColumns = "email, role, campus, access_until AS accessUntil, created_at AS createdAt, created_by AS createdBy";

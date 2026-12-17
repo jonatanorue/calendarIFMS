@@ -254,7 +254,7 @@ test("COEPE: Reitoria envia todos os campi; relator tem acesso temporário e ped
   assert.equal(relator.role, "RELATOR");
   assert.equal(relator.accessUntil, plusDays(deadline, 5), "o acesso acompanha o prazo");
 
-  assert.equal((await as.reitoria("POST", `${Y}/council/CONSUP/send`, { relatorEmail: "relator.consup@ifms.edu.br" })).status, 409, "COEPE ainda não aprovou");
+  assert.equal((await as.reitoria("POST", `${Y}/council/COSUP/send`, { relatorEmail: "relator.cosup@ifms.edu.br" })).status, 409, "COEPE ainda não aprovou");
   await each(statuses, async (campus, path) => {
     assert.equal((await as.coepe("POST", `${Y}/campus/${path}/council`, { action: "approve" })).status, 200, `aprovação de ${campus}`);
   });
@@ -272,22 +272,22 @@ test("avisos por e-mail ficam na caixa de saída, com setor e prazo", async () =
   assert.ok(relator.deadline && relator.subject.includes("prazo"), "assunto com o prazo");
   assert.ok(find("coxim@ifms.edu.br", "correção pedida pelo relator do COEPE"), "campus recebe o pedido de correção");
   assert.ok(find("reitoria@ifms.edu.br", "correção pedida pelo relator do COEPE"), "Reitoria recebe cópia");
-  assert.ok(find("reitoria@ifms.edu.br", "todos os campi aprovados"), "Reitoria é avisada para enviar ao CONSUP");
+  assert.ok(find("reitoria@ifms.edu.br", "todos os campi aprovados"), "Reitoria é avisada para enviar ao COSUP");
   assert.ok(find("coxim@ifms.edu.br", "base publicada"), "campus é avisado da base publicada");
 });
 
-test("CONSUP e Ascom: publicação campus a campus e calendário público", async () => {
+test("COSUP e Ascom: publicação campus a campus e calendário público", async () => {
   assert.equal((await as.admin("POST", "/api/users", { email: "ascom@ifms.edu.br", role: "ASCOM" })).status, 201);
   as.ascom = await login("ascom@ifms.edu.br");
-  assert.equal((await as.reitoria("POST", `${Y}/council/CONSUP/send`, { relatorEmail: "relator.consup@ifms.edu.br" })).status, 200);
-  as.consup = await login("relator.consup@ifms.edu.br");
-  assert.equal((await as.coepe("POST", `${Y}/campus/Coxim/council`, { action: "approve" })).status, 403, "o relator do COEPE não decide no CONSUP");
-  assert.equal((await as.consup("POST", `${Y}/campus/Coxim/council`, { action: "approve" })).data.year.campusStatus.Coxim.status, "Na Ascom");
+  assert.equal((await as.reitoria("POST", `${Y}/council/COSUP/send`, { relatorEmail: "relator.cosup@ifms.edu.br" })).status, 200);
+  as.cosup = await login("relator.cosup@ifms.edu.br");
+  assert.equal((await as.coepe("POST", `${Y}/campus/Coxim/council`, { action: "approve" })).status, 403, "o relator do COEPE não decide no COSUP");
+  assert.equal((await as.cosup("POST", `${Y}/campus/Coxim/council`, { action: "approve" })).data.year.campusStatus.Coxim.status, "Na Ascom");
 
   assert.deepEqual(await (await fetch(`${base}/api/public/years`)).json(), [], "nada publicado ainda");
   assert.equal((await fetch(`${base}/api/public/years/2027-02-01`)).status, 404);
   assert.equal((await as.reitoria("POST", `${Y}/campus/Coxim/publish`, {})).status, 403);
-  assert.equal((await as.ascom("POST", `${Y}/campus/Dourados/publish`, {})).status, 409, "Dourados ainda está no CONSUP");
+  assert.equal((await as.ascom("POST", `${Y}/campus/Dourados/publish`, {})).status, 409, "Dourados ainda está no COSUP");
   assert.equal((await as.ascom("POST", `${Y}/campus/Coxim/publish`, {})).data.year.campusStatus.Coxim.status, "Publicado");
 
   const years = await (await fetch(`${base}/api/public/years`)).json();
@@ -316,7 +316,7 @@ test("CONSUP e Ascom: publicação campus a campus e calendário público", asyn
   // Todos publicados: o ano fica travado.
   const statuses = (await as.admin("GET", Y)).data.year.campusStatus;
   await each(statuses, async (campus, path) => {
-    if (statuses[campus].status === "Com o relator do CONSUP") await as.consup("POST", `${Y}/campus/${path}/council`, { action: "approve" });
+    if (statuses[campus].status === "Com o relator do COSUP") await as.cosup("POST", `${Y}/campus/${path}/council`, { action: "approve" });
     if (campus !== "Coxim") assert.equal((await as.ascom("POST", `${Y}/campus/${path}/publish`, {})).status, 200, `publicação de ${campus}`);
   });
   const final = await as.admin("GET", Y);

@@ -75,3 +75,35 @@ test("usuários e sessões continuam; perfis novos podem ser cadastrados", () =>
   assert.deepEqual(handle.prepare("PRAGMA foreign_key_check").all(), []);
   handle.close();
 });
+
+test("conselho gravado como CONSUP passa a COSUP", () => {
+  const wrong = ["CON", "SUP"].join("");
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "calendario-ifms-cosup-"));
+  const copy = path.join(base, "cosup.db");
+  // Banco já no fluxo novo, mas com o nome antigo do conselho.
+  const handle = new DatabaseSync(file);
+  handle.exec(`VACUUM INTO '${copy}'`);
+  handle.close();
+  const older = new DatabaseSync(copy);
+  older.exec(`
+    DROP TABLE council_reviews;
+    CREATE TABLE council_reviews (
+      year_id TEXT NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      council TEXT NOT NULL CHECK (council IN ('COEPE', '${wrong}')),
+      relator_email TEXT NOT NULL, sent_at TEXT NOT NULL DEFAULT (datetime('now')),
+      deadline TEXT NOT NULL, sent_by TEXT NOT NULL, PRIMARY KEY (year_id, council)
+    );
+    INSERT INTO council_reviews (year_id, council, relator_email, deadline, sent_by) VALUES ('2027-02-01', '${wrong}', 'relator@ifms.edu.br', '2099-12-31', 'x');
+    UPDATE campus_status SET status = 'Com o relator do ${wrong}' WHERE campus = 'Coxim' AND year_id = '2027-02-01';
+  `);
+  older.close();
+  const { execFileSync } = require("node:child_process");
+  const script = `const db = require(${JSON.stringify(path.join(__dirname, "..", "db.js"))});
+    console.log(JSON.stringify({ reviews: db.getCouncilReviews("2027-02-01"), status: db.getCampusStatuses("2027-02-01").Coxim.status }));`;
+  const output = execFileSync(process.execPath, ["-e", script], { env: { ...process.env, DATABASE_PATH: copy }, stdio: ["ignore", "pipe", "ignore"] }).toString();
+  const result = JSON.parse(output.trim().split("\n").pop());
+  assert.deepEqual(Object.keys(result.reviews), ["COSUP"]);
+  assert.equal(result.reviews.COSUP.relatorEmail, "relator@ifms.edu.br");
+  assert.equal(result.status, "Com o relator do COSUP");
+  fs.rmSync(base, { recursive: true, force: true });
+});

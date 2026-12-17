@@ -78,7 +78,7 @@ docker compose cp calendario:/app/data/calendar.db ./backup-calendar.db
 - O login é feito com a conta Google institucional.
 - Só entra quem estiver cadastrado no banco (`data/calendar.db`). Os demais recebem a mensagem de acesso não autorizado.
 - O perfil (Reitoria, Campus, Ascom, Relator ou Administrador) e o campus vêm do cadastro no banco.
-- **Relatores** do COEPE e do CONSUP são cadastrados pela Reitoria ao enviar o calendário ao conselho, com acesso até o fim do prazo da análise (15 dias, prorrogável). Depois disso o login é recusado e a sessão aberta deixa de valer.
+- **Relatores** do COEPE e do COSUP são cadastrados pela Reitoria ao enviar o calendário ao conselho, com acesso até o fim do prazo da análise (15 dias, prorrogável). Depois disso o login é recusado e a sessão aberta deixa de valer.
 - Somente o Administrador cadastra, altera e remove usuários, pela tela **Usuários**. São aceitos apenas e-mails `@ifms.edu.br`, e usuários do perfil Campus precisam ter um campus.
 - Para desenvolvimento sem Google, defina `DEV_LOGIN=1` no `.env`: a tela de login passa a aceitar o e-mail digitado (ele ainda precisa estar cadastrado). Nunca habilite em produção.
 
@@ -98,8 +98,8 @@ docker compose cp calendario:/app/data/calendar.db ./backup-calendar.db
   1. Reitoria publica a base; cada campus tem 30 dias para montar e enviar.
   2. Reitoria analisa (pode devolver ao campus com motivo, 5 dias para corrigir) e envia **todos os campi** ao relator do COEPE (15 dias).
   3. O relator aprova ou pede correção direto ao campus (5 dias); o campus reenvia ao mesmo relator.
-  4. Com todos aprovados no COEPE, a Reitoria envia ao relator do CONSUP (mesmo esquema).
-  5. Aprovado no CONSUP, o calendário vai para a Ascom, que publica campus a campus. Com todos publicados, o ano fica travado.
+  4. Com todos aprovados no COEPE, a Reitoria envia ao relator do COSUP (mesmo esquema).
+  5. Aprovado no COSUP, o calendário vai para a Ascom, que publica campus a campus. Com todos publicados, o ano fica travado.
 - **Avisos por e-mail** a cada movimentação, para o setor que recebe o calendário, com o prazo. Ficam na caixa de saída (tela Usuários) até `MAIL_TRANSPORT` ser configurado; o envio pela API do Gmail entra em `notifications.js` (`sendWithGmail`).
 - Relatórios em CSV, comparação entre campi e impressão paisagem.
 - Auditoria gravada pelo servidor.

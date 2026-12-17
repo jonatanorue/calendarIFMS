@@ -3,13 +3,13 @@
 //
 // Reitoria publica a base → campus monta e envia → Reitoria analisa e envia todos os campi ao
 // relator do COEPE → (correções vão direto ao campus, que reenvia ao mesmo relator) → Reitoria
-// envia todos ao relator do CONSUP (mesmo esquema) → Ascom analisa e publica no site.
+// envia todos ao relator do COSUP (mesmo esquema) → Ascom analisa e publica no site.
 const calendarWorkflow = (() => {
   const sectors = {
     CAMPUS: "Campus",
     REITORIA: "Reitoria",
     COEPE: "Relator do COEPE",
-    CONSUP: "Relator do CONSUP",
+    COSUP: "Relator do COSUP",
     ASCOM: "Ascom",
   };
 
@@ -22,8 +22,8 @@ const calendarWorkflow = (() => {
     COEPE: { label: "Com o relator do COEPE", sector: "COEPE", deadlineDays: 15, council: "COEPE" },
     COEPE_FIX: { label: "Correção pedida pelo COEPE", sector: "CAMPUS", deadlineDays: 5, editable: true, council: "COEPE" },
     COEPE_OK: { label: "Aprovado no COEPE", sector: "REITORIA", deadlineDays: null },
-    CONSUP: { label: "Com o relator do CONSUP", sector: "CONSUP", deadlineDays: 15, council: "CONSUP" },
-    CONSUP_FIX: { label: "Correção pedida pelo CONSUP", sector: "CAMPUS", deadlineDays: 5, editable: true, council: "CONSUP" },
+    COSUP: { label: "Com o relator do COSUP", sector: "COSUP", deadlineDays: 15, council: "COSUP" },
+    COSUP_FIX: { label: "Correção pedida pelo COSUP", sector: "CAMPUS", deadlineDays: 5, editable: true, council: "COSUP" },
     ASCOM: { label: "Na Ascom", sector: "ASCOM", deadlineDays: null },
     PUBLISHED: { label: "Publicado", sector: null, deadlineDays: null },
   };
@@ -32,11 +32,11 @@ const calendarWorkflow = (() => {
   // para onde vão ao pedir correção e para onde seguem quando o relator aprova.
   const councils = {
     COEPE: { label: "COEPE", from: "REITORIA", review: "COEPE", fix: "COEPE_FIX", approved: "COEPE_OK", reviewDays: 15 },
-    CONSUP: { label: "CONSUP", from: "COEPE_OK", review: "CONSUP", fix: "CONSUP_FIX", approved: "ASCOM", reviewDays: 15 },
+    COSUP: { label: "COSUP", from: "COEPE_OK", review: "COSUP", fix: "COSUP_FIX", approved: "ASCOM", reviewDays: 15 },
   };
 
   // Ordem das etapas, para mostrar o andamento.
-  const order = ["EDITING", "RETURNED", "REITORIA", "COEPE", "COEPE_FIX", "COEPE_OK", "CONSUP", "CONSUP_FIX", "ASCOM", "PUBLISHED"];
+  const order = ["EDITING", "RETURNED", "REITORIA", "COEPE", "COEPE_FIX", "COEPE_OK", "COSUP", "COSUP_FIX", "ASCOM", "PUBLISHED"];
   const byLabel = Object.fromEntries(Object.entries(statuses).map(([key, config]) => [config.label, key]));
   const editableStatuses = Object.values(statuses).filter((config) => config.editable).map((config) => config.label);
 

@@ -28,7 +28,7 @@ const roles = {
     label: "Campus",
     permissions: ["campus-events", "submit-calendar", "import-events"],
   },
-  // Relator do COEPE ou do CONSUP: vê todos os campi e aprova ou pede correção, sem editar.
+  // Relator do COEPE ou do COSUP: vê todos os campi e aprova ou pede correção, sem editar.
   RELATOR: {
     label: "Relator (conselho)",
     permissions: ["view-all-campi", "council-review"],
@@ -287,7 +287,7 @@ function renderNotice() {
   } else if (key === "RETURNED") {
     text = `Calendário devolvido pela Reitoria: "${item.reason}". Faça os ajustes e envie novamente.${due}`;
     tone = "warning";
-  } else if (key === "COEPE_FIX" || key === "CONSUP_FIX") {
+  } else if (key === "COEPE_FIX" || key === "COSUP_FIX") {
     const council = flow.statuses[key].council;
     text = `O relator do ${council} pediu correções: "${item.reason}". Corrija e reenvie: o calendário volta direto ao relator.${due}`;
     tone = "warning";
@@ -406,13 +406,13 @@ function renderMetrics() {
   const sectorOf = (item) => flow.configOf(item.status)?.sector;
   const withCampus = statuses.filter((item) => sectorOf(item) === "CAMPUS").length;
   const withReitoria = statuses.filter((item) => sectorOf(item) === "REITORIA").length;
-  const withCouncils = statuses.filter((item) => ["COEPE", "CONSUP"].includes(sectorOf(item))).length;
+  const withCouncils = statuses.filter((item) => ["COEPE", "COSUP"].includes(sectorOf(item))).length;
   const published = statuses.filter((item) => flow.keyOf(item.status) === "PUBLISHED").length;
   const withAscom = statuses.filter((item) => sectorOf(item) === "ASCOM").length;
   document.getElementById("metrics").innerHTML = `
     <article><span>${withCampus}</span><small>Com os campi</small></article>
     <article><span>${withReitoria}</span><small>Na Reitoria</small></article>
-    <article><span>${withCouncils}</span><small>Com os relatores (COEPE/CONSUP)</small></article>
+    <article><span>${withCouncils}</span><small>Com os relatores (COEPE/COSUP)</small></article>
     <article><span>${published}</span><small>Publicados${withAscom ? ` · ${withAscom} na Ascom` : ""}</small></article>
   `;
 }
@@ -720,7 +720,7 @@ function renderApproval() {
 
   document.getElementById("flowHint").textContent = !year().basePublished
     ? "Publique o calendário base para que os campi possam montar e enviar os calendários."
-    : "Campus monta e envia → Reitoria analisa e envia todos ao relator do COEPE → correções vão direto ao campus, que reenvia ao mesmo relator → Reitoria envia ao relator do CONSUP → Ascom publica no site.";
+    : "Campus monta e envia → Reitoria analisa e envia todos ao relator do COEPE → correções vão direto ao campus, que reenvia ao mesmo relator → Reitoria envia ao relator do COSUP → Ascom publica no site.";
 
   document.getElementById("councilPanels").innerHTML = state.role === "CAMPUS" ? "" : Object.keys(flow.councils).map(councilPanel).join("");
 
@@ -1049,7 +1049,7 @@ function statusClass(status) {
   if (status === "Base publicada") return "approved";
   const key = flow.keyOf(status);
   if (key === "PUBLISHED") return "approved";
-  if (key === "RETURNED" || key === "COEPE_FIX" || key === "CONSUP_FIX") return "rejected";
+  if (key === "RETURNED" || key === "COEPE_FIX" || key === "COSUP_FIX") return "rejected";
   if (key === "EDITING") return "pending";
   return "progress";
 }

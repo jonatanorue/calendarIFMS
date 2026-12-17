@@ -417,11 +417,11 @@ function councilDecision(year, user, campus, body) {
   }
   if (action !== "approve") throw new ApiError(400, "Ação inválida.");
   setStatus(year, user, campus, S[config.approved], { reason: "" });
-  if (council === "CONSUP") {
+  if (council === "COSUP") {
     notifyFlow(year, {
       sector: "ASCOM",
       subject: `${campus}: calendário aprovado, pronto para publicação`,
-      lines: [`O calendário ${yearLabel(year)} do campus ${campus} foi aprovado pelo relator do CONSUP. Confira e publique no site.`],
+      lines: [`O calendário ${yearLabel(year)} do campus ${campus} foi aprovado pelo relator do COSUP. Confira e publique no site.`],
     });
     return;
   }
@@ -430,7 +430,7 @@ function councilDecision(year, user, campus, body) {
     notifyFlow(year, {
       sector: "REITORIA",
       subject: `${config.label}: todos os campi aprovados`,
-      lines: [`O relator do ${config.label} aprovou o calendário ${yearLabel(year)} de todos os campi. Já é possível enviar ao relator do CONSUP.`],
+      lines: [`O relator do ${config.label} aprovou o calendário ${yearLabel(year)} de todos os campi. Já é possível enviar ao relator do COSUP.`],
     });
   }
 }

@@ -50,7 +50,7 @@ const calendarRules = (() => {
   // Nomes antigos de tipos, convertidos ao ler dados gravados antes da mudança.
   const renamedTypes = { "Feriado Estadual/Local": "Feriado Estadual" };
   // Etapas em que o campus altera o calendário (as mesmas de public/workflow.js).
-  const editableStatuses = ["Em edição", "Devolvido pela Reitoria", "Correção pedida pelo COEPE", "Correção pedida pelo CONSUP"];
+  const editableStatuses = ["Em edição", "Devolvido pela Reitoria", "Correção pedida pelo COEPE", "Correção pedida pelo COSUP"];
 
   // Datas em UTC para dar o mesmo resultado no navegador e no servidor, em qualquer fuso.
   function weekday(isoDate) {
