@@ -499,7 +499,8 @@ function renderMonthWeekdays(inMonth, monthStart, monthEnd) {
           title: `${course} · ${semester}º semestre`,
           weekdays: courseRules[course].allowedWeekdays,
           counts: Object.fromEntries(distribution.days.map((item) => [item.weekday, item.count])),
-          required: distribution.required,
+          min: distribution.min,
+          max: distribution.max,
           outside: distribution.outside,
         };
       }),
@@ -507,7 +508,7 @@ function renderMonthWeekdays(inMonth, monthStart, monthEnd) {
   document.getElementById("monthWeekdays").innerHTML = `
     <h3>Aulas por dia da semana no mês</h3>
     ${weekdayTable(monthRows)}
-    ${semesterRows.length ? `<h3>No semestre</h3>${weekdayTable(semesterRows)}<p class="hint">Em vermelho, o que difere do exigido: Técnico ${courseRules.Técnico.requiredPerWeekday} de cada dia; Graduação ${courseRules.Graduação.requiredPerWeekday}. Para corrigir, troque o dia letivo, use "Com aulas de" num ajuste de horário ou inclua um sábado letivo.</p>` : ""}`;
+    ${semesterRows.length ? `<h3>No semestre</h3>${weekdayTable(semesterRows)}<p class="hint">Em vermelho, o que sai do equilíbrio: Técnico ${calendarRules.weekdayRange("Técnico").label} de cada dia; Graduação ${calendarRules.weekdayRange("Graduação").label}. Para balancear, troque o dia letivo, use "Com aulas de" num ajuste de horário ou inclua um sábado letivo.</p>` : ""}`;
 }
 
 // Tabela Seg a Sáb; com "required", pinta de vermelho os valores diferentes do exigido.
@@ -523,8 +524,9 @@ function weekdayTable(rows) {
             return extra ? `<td class="count-off" title="Sem dia correspondente: informe &quot;Com aulas de&quot;">${extra}</td>` : "<td>–</td>";
           }
           const count = row.counts[day] || 0;
-          if (row.required === undefined) return `<td>${count}</td>`;
-          return `<td class="${count === row.required ? "count-ok" : "count-off"}" title="Exigido: ${row.required}">${count}</td>`;
+          if (row.min === undefined) return `<td>${count}</td>`;
+          const ok = count >= row.min && count <= row.max;
+          return `<td class="${ok ? "count-ok" : "count-off"}" title="Esperado: ${row.min === row.max ? row.min : `${row.min} a ${row.max}`}">${count}</td>`;
         })
         .join("");
       return `<tr><th${row.title ? ` title="${escapeHtml(row.title)}"` : ""}>${escapeHtml(row.label)}</th>${cells}</tr>`;
@@ -572,10 +574,15 @@ function weekdayCard(course, semester) {
     ...Object.fromEntries(distribution.days.map((item) => [item.weekday, item.count])),
   };
   const wrong = distribution.days.filter((item) => item.diff).length + distribution.outside.length;
-  const text = wrong ? `${wrong} dia(s) da semana fora de ${distribution.required}.` : `Regra atendida: ${distribution.required} de cada.`;
+  const names = (list) => list.map((day) => calendarRules.weekdayShort[day]).join(", ");
+  const required = courseRules[course].requiredDaysPerSemester;
+  const lines = [wrong ? `${wrong} dia(s) da semana fora de ${distribution.label}.` : `Balanceado: ${distribution.label} de cada dia.`];
+  if (distribution.removeFrom.length) lines.push(`Para fechar ${required}, tire ${distribution.excess} dia(s) entre: ${names(distribution.removeFrom)}.`);
+  if (distribution.addTo.length) lines.push(`Para fechar ${required}, acrescente ${-distribution.excess} dia(s) com aulas de: ${names(distribution.addTo)}.`);
+  const text = lines.join(" ");
   return `<div class="validation-card">
     ${title}
-    ${weekdayTable([{ label: "Aulas", weekdays: courseRules[course].allowedWeekdays, counts, required: distribution.required }])}
+    ${weekdayTable([{ label: "Aulas", weekdays: courseRules[course].allowedWeekdays, counts, min: distribution.min, max: distribution.max }])}
     <p>${text}</p>
   </div>`;
 }

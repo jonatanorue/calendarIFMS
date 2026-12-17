@@ -34,14 +34,11 @@ const calendarRules = (() => {
       boundaryType: "Início/Fim de aulas Técnicas",
       allowedWeekdays: [1, 2, 3, 4, 5],
       requiredDaysPerSemester: 100,
-      // Quantidade de cada dia da semana (de allowedWeekdays) em cada semestre.
-      requiredPerWeekday: 20,
     },
     Graduação: {
       boundaryType: "Início/Fim de aulas Graduação",
       allowedWeekdays: [1, 2, 3, 4, 5, 6],
       requiredDaysPerSemester: 100,
-      requiredPerWeekday: 17,
     },
   };
 
@@ -195,14 +192,38 @@ const calendarRules = (() => {
     return counts;
   }
 
-  // Distribuição do semestre: cada dia da semana do curso precisa de requiredPerWeekday aulas.
+  // Faixa de aulas de cada dia da semana num semestre balanceado: os dias letivos exigidos
+  // divididos igualmente pelos dias da semana do curso. Técnico: 100 / 5 = 20 de cada.
+  // Graduação: 100 / 6 = 16 a 17 (quatro dias com 17 e dois com 16).
+  function weekdayRange(course) {
+    const rule = courseRules[course];
+    const share = rule.requiredDaysPerSemester / rule.allowedWeekdays.length;
+    const min = Math.floor(share);
+    const max = Math.ceil(share);
+    return { min, max, label: min === max ? `${min}` : `${min} a ${max}` };
+  }
+
+  // Distribuição do semestre por dia da semana, para os responsáveis balancearem o calendário.
+  // diff: quanto o dia está abaixo (negativo) ou acima (positivo) da faixa.
   // "outside" são aulas em dias da semana que o curso não tem (ex.: sábado do Técnico sem "Com aulas de").
+  // excess: dias letivos a mais (positivo) ou a menos (negativo) que o exigido no semestre;
+  // removeFrom / addTo: dias da semana de onde tirar ou onde acrescentar para fechar sem desbalancear.
   function weekdayDistribution(events, course, semester) {
     const rule = courseRules[course];
-    const counts = weekdayCounts(events, course, countCourseSchoolDays(events, course, semester).dates);
-    const days = rule.allowedWeekdays.map((day) => ({ weekday: day, count: counts[day], diff: counts[day] - rule.requiredPerWeekday }));
+    const { min, max, label } = weekdayRange(course);
+    const result = countCourseSchoolDays(events, course, semester);
+    const counts = weekdayCounts(events, course, result.dates);
+    const days = rule.allowedWeekdays.map((day) => {
+      const count = counts[day];
+      return { weekday: day, count, diff: count < min ? count - min : count > max ? count - max : 0 };
+    });
     const outside = [0, 1, 2, 3, 4, 5, 6].filter((day) => !rule.allowedWeekdays.includes(day) && counts[day]).map((day) => ({ weekday: day, count: counts[day] }));
-    return { required: rule.requiredPerWeekday, days, outside, ok: days.every((item) => item.diff === 0) && !outside.length };
+    const excess = result.total - rule.requiredDaysPerSemester;
+    const highest = Math.max(...days.map((item) => item.count));
+    const lowest = Math.min(...days.map((item) => item.count));
+    const removeFrom = excess > 0 ? days.filter((item) => item.count === highest && item.count > min).map((item) => item.weekday) : [];
+    const addTo = excess < 0 ? days.filter((item) => item.count === lowest && item.count < max).map((item) => item.weekday) : [];
+    return { min, max, label, days, outside, total: result.total, excess, removeFrom, addTo, ok: days.every((item) => !item.diff) && !outside.length };
   }
 
   function courseSchoolDates(events, course) {
@@ -231,8 +252,16 @@ const calendarRules = (() => {
           .filter((item) => item.diff)
           .forEach((item) => {
             const amount = Math.abs(item.diff);
-            warnings.push(`${label}: ${item.count} aulas de ${weekdayNames[item.weekday]} (${item.diff < 0 ? "faltam" : "sobram"} ${amount} para ${distribution.required}).`);
+            const limit = distribution.min === distribution.max ? ` para ${distribution.min}` : item.diff < 0 ? `; o mínimo é ${distribution.min}` : `; o máximo é ${distribution.max}`;
+            warnings.push(`${label}: ${item.count} aulas de ${weekdayNames[item.weekday]} (${item.diff < 0 ? "faltam" : "sobram"} ${amount}${limit}).`);
           });
+        const names = (list) => list.map((day) => weekdayNames[day]).join(", ");
+        if (distribution.removeFrom.length) {
+          warnings.push(`${label}: ${distribution.total} dias letivos. Para fechar ${courseRules[course].requiredDaysPerSemester} sem desbalancear, tire ${distribution.excess} dia(s) entre: ${names(distribution.removeFrom)}.`);
+        }
+        if (distribution.addTo.length) {
+          warnings.push(`${label}: ${distribution.total} dias letivos. Para fechar ${courseRules[course].requiredDaysPerSemester} sem desbalancear, acrescente ${-distribution.excess} dia(s) com aulas de: ${names(distribution.addTo)}.`);
+        }
         distribution.outside.forEach((item) =>
           warnings.push(`${label}: ${item.count} dia(s) letivo(s) em ${weekdayNames[item.weekday]} sem "Com aulas de". Informe a qual dia da semana correspondem.`),
         );
@@ -354,6 +383,7 @@ const calendarRules = (() => {
     classesWeekday,
     weekdayCounts,
     weekdayDistribution,
+    weekdayRange,
     weekdayNames,
     weekdayShort,
     meetsSchoolDayRules,

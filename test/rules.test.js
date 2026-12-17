@@ -141,9 +141,7 @@ test("conferência sem problemas", () => {
     ...boundaries(course, 1, "2027-02-08"),
     ...boundaries(course, 2, "2027-08-02"),
   ]);
-  // Graduação: 100 dias de segunda a sábado não dão 17 de cada (6 × 17 = 102); esses avisos são esperados.
-  const graduationWeekdays = /^Graduação \dº semestre: 16 aulas de /;
-  assert.deepEqual(rules.reviewWarnings(complete).filter((warning) => !graduationWeekdays.test(warning)), []);
+  assert.deepEqual(rules.reviewWarnings(complete), []);
 });
 
 test("tipos informativos (prazos, atividades, ajuste de horário) não alteram a contagem", () => {
@@ -209,6 +207,7 @@ test("feriado numa segunda deixa 19 segundas; sábado letivo com aulas de segund
   const missing = rules.weekdayDistribution(withHoliday, "Técnico", 1);
   assert.equal(missing.days.find((item) => item.weekday === 1).count, 19);
   assert.ok(rules.reviewWarnings(withHoliday).some((warning) => warning.includes("19 aulas de segunda-feira (faltam 1 para 20)")));
+  assert.deepEqual(missing.addTo, [1], "99 dias: acrescentar uma segunda");
 
   const saturday = { type: "Sábado Letivo", title: "Sábado", start: "2027-03-06", end: "2027-03-06", affectsSchoolDay: true, campus: "Coxim" };
   const unassigned = rules.weekdayDistribution([...withHoliday, saturday], "Técnico", 1);
@@ -231,10 +230,38 @@ test("ajuste de horário muda o dia da semana das aulas; reposição de troca se
   assert.equal(rules.classesWeekday([{ ...swap, classesOf: 4 }], "Técnico", "2027-03-06"), 4);
 });
 
-test("Graduação conta 17 de cada dia, sábado incluído", () => {
+test("Graduação: 16 a 17 de cada dia, sábado incluído", () => {
   const graduacao = boundaries("Graduação", 1, "2027-02-08");
   const distribution = rules.weekdayDistribution(graduacao, "Graduação", 1);
-  assert.equal(distribution.required, 17);
+  assert.equal(distribution.label, "16 a 17");
   assert.deepEqual(distribution.days.map((item) => item.weekday), [1, 2, 3, 4, 5, 6]);
   assert.equal(distribution.days.reduce((total, item) => total + item.count, 0), 100);
+  assert.equal(distribution.ok, true, "quatro dias com 17 e dois com 16 é balanceado");
+});
+
+test("semestre com dias a mais: sugere de quais dias da semana tirar sem desbalancear", () => {
+  const type = rules.courseRules.Graduação.boundaryType;
+  const start = "2027-02-08"; // segunda
+  // 102 dias de segunda a sábado: 17 de cada dia.
+  let end = start;
+  for (let count = rules.weekday(start) === 0 ? 0 : 1; count < 102; ) {
+    end = rules.addDays(end, 1);
+    if (rules.weekday(end) !== 0) count += 1;
+  }
+  const events = [
+    { type, title: "Início", start, end: start, semester: 1 },
+    { type, title: "Fim", start: end, end, semester: 1 },
+  ];
+  const distribution = rules.weekdayDistribution(events, "Graduação", 1);
+  assert.equal(distribution.total, 102);
+  assert.equal(distribution.excess, 2);
+  assert.deepEqual(distribution.days.map((item) => item.count), [17, 17, 17, 17, 17, 17]);
+  assert.deepEqual(distribution.removeFrom, [1, 2, 3, 4, 5, 6]);
+  assert.ok(rules.reviewWarnings(events).some((warning) => warning.includes("tire 2 dia(s) entre")));
+
+  // Com um feriado numa segunda, ficam 101: tirar mais um, de qualquer dia que ainda tem 17.
+  const withHoliday = [...events, { type: "Feriado Nacional", title: "Feriado", start: "2027-03-01", end: "2027-03-01" }];
+  const after = rules.weekdayDistribution(withHoliday, "Graduação", 1);
+  assert.equal(after.excess, 1);
+  assert.deepEqual(after.removeFrom, [2, 3, 4, 5, 6]);
 });
