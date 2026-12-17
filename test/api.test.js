@@ -296,6 +296,12 @@ test("tipos informativos e títulos longos, como no calendário oficial", async 
   const boundary = await as.reitoria("POST", "/api/years/2030-02-01/events", { type: "Início/Fim de aulas Técnicas", title: "Aulas", start: "2030-02-11", end: "2030-02-22", semester: 1, affectsSchoolDay: true });
   assert.equal(boundary.status, 200);
   assert.equal(boundary.data.year.events.find((event) => event.title === "Aulas").affectsSchoolDay, false, "início/fim de aulas nunca soma o período inteiro");
+  const adjustWithClasses = await as.reitoria("POST", "/api/years/2030-02-01/events", { type: "Ajuste de horário", title: "Quarta com aulas de sexta", start: "2030-03-20", end: "2030-03-20", campus: "Coxim", classesOf: 5 });
+  assert.equal(adjustWithClasses.status, 200);
+  assert.equal(adjustWithClasses.data.year.events.find((event) => event.title === "Quarta com aulas de sexta").classesOf, 5, "grava o \"Com aulas de\"");
+  assert.equal((await as.reitoria("POST", "/api/years/2030-02-01/events", { type: "Ajuste de horário", title: "Inválido", start: "2030-03-20", end: "2030-03-20", campus: "Coxim", classesOf: 0 })).status, 400);
+  const recessWithClasses = await as.reitoria("POST", "/api/years/2030-02-01/events", { type: "Recesso institucional", title: "Sem aulas de", start: "2030-03-21", end: "2030-03-21", classesOf: 2 });
+  assert.equal(recessWithClasses.data.year.events.find((event) => event.title === "Sem aulas de").classesOf, null, "só tipos com \"Com aulas de\" guardam o campo");
   assert.equal((await as.reitoria("POST", "/api/years/2030-02-01/events", { type: "Prazo ou atividade", title: "x".repeat(201), start: "2030-02-10", end: "2030-02-10" })).status, 400);
   const recess = await as.reitoria("POST", "/api/years/2030-02-01/events", { type: "Recesso institucional", title: "Carnaval - Recesso", start: "2030-03-06", end: "2030-03-06" });
   assert.equal(recess.status, 200, "a Reitoria lança recesso na base");

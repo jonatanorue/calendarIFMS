@@ -47,7 +47,7 @@ test("importa a planilha que o próprio sistema exporta", () => {
   assert.deepEqual(problems, []);
   assert.ok(events.every((row) => row.errors.length === 0), JSON.stringify(events.map((row) => row.errors)));
   const [boundary, swap, saturday, deadline] = events.map((row) => row.event);
-  assert.deepEqual(boundary, { type: "Início/Fim de aulas Técnicas", title: "Início das aulas", start: "2027-02-08", end: "2027-02-08", campus: "", course: "Técnico", semester: 1, affectsSchoolDay: false, swapDate: null });
+  assert.deepEqual(boundary, { type: "Início/Fim de aulas Técnicas", title: "Início das aulas", start: "2027-02-08", end: "2027-02-08", campus: "", course: "Técnico", semester: 1, affectsSchoolDay: false, swapDate: null, classesOf: null });
   assert.equal(swap.swapDate, "2027-03-06");
   assert.equal(swap.campus, "Ponta Porã");
   assert.equal(saturday.affectsSchoolDay, true);
@@ -101,4 +101,19 @@ test("o modelo de planilha é importado sem erros", () => {
   const rows = convert(calendarImport.templateCsv()).events;
   assert.equal(rows.length, 7);
   assert.ok(rows.every((row) => row.errors.length === 0), JSON.stringify(rows.map((row) => row.errors)));
+});
+
+test("lê a coluna \"Com aulas de\"", () => {
+  const csv = [
+    "Tipo;Título;Início;Campus;Com aulas de",
+    "Sábado Letivo;Sábado;06/03/2027;Coxim;Segunda-feira",
+    "Ajuste de horário;Ajuste;03/03/2027;Coxim;sexta",
+    "Sábado Letivo;Errado;13/03/2027;Coxim;feriado",
+    "Recesso;Ignora;15/03/2027;Coxim;segunda",
+  ].join("\n");
+  const { events } = convert(csv);
+  assert.equal(events[0].event.classesOf, 1);
+  assert.equal(events[1].event.classesOf, 5);
+  assert.ok(events[2].errors.some((error) => error.includes("Com aulas de")));
+  assert.equal(events[3].event.classesOf, null, "tipos sem \"Com aulas de\" ignoram a coluna");
 });

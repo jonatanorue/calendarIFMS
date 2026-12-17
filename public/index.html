@@ -157,7 +157,11 @@
         <div class="section-head">
           <h2 id="monthlyTitle">Fevereiro 2027</h2>
           <div class="actions">
-            <select id="monthSelector" aria-label="Mês"></select>
+            <div class="month-nav">
+              <button type="button" data-action="previous-month" id="previousMonth" title="Mês anterior" aria-label="Mês anterior">‹</button>
+              <select id="monthSelector" aria-label="Mês"></select>
+              <button type="button" data-action="next-month" id="nextMonth" title="Próximo mês" aria-label="Próximo mês">›</button>
+            </div>
             <button data-action="open-campus-event" data-permission="campus-events">Novo evento do campus</button>
             <button class="primary" data-action="validate">Recalcular</button>
           </div>
@@ -168,6 +172,7 @@
           <aside class="panel">
             <h2>Totais do mês</h2>
             <dl id="monthTotals"></dl>
+            <div id="monthWeekdays"></div>
             <div class="hint" id="monthHint"></div>
           </aside>
         </div>
@@ -318,6 +323,19 @@
             <option value="2">2º semestre</option>
           </select>
           <small class="field-hint">Cadastre o início e o fim das aulas no mesmo semestre, como dia único ou como período. Sábados e domingos seguem a regra de cada curso.</small>
+        </label>
+        <label id="eventClassesOfField" hidden>
+          Com aulas de
+          <select id="eventClassesOf">
+            <option value="">Do próprio dia</option>
+            <option value="1">Segunda-feira</option>
+            <option value="2">Terça-feira</option>
+            <option value="3">Quarta-feira</option>
+            <option value="4">Quinta-feira</option>
+            <option value="5">Sexta-feira</option>
+            <option value="6">Sábado</option>
+          </select>
+          <small class="field-hint" id="eventClassesOfHint">Use para completar a quantidade de cada dia da semana no semestre (Técnico: 20 de cada; Graduação: 17).</small>
         </label>
         <label class="checkbox" id="eventAffectsSchoolDayField">
           <input id="eventAffectsSchoolDay" type="checkbox" />

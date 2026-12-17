@@ -34,7 +34,8 @@ function eventLabel(event) {
   const dates = event.swapDate
     ? `${formatDate(event.start)} trocado por ${formatDate(event.swapDate)}`
     : `${formatDate(event.start)} a ${formatDate(event.end)}`;
-  return `${event.title} (${dates} · ${event.campus || rules.allCampusesLabel})`;
+  const classes = event.classesOf ? ` · aulas de ${rules.weekdayNames[event.classesOf]}` : "";
+  return `${event.title} (${dates}${classes} · ${event.campus || rules.allCampusesLabel})`;
 }
 
 function isValidDate(value) {
@@ -98,6 +99,12 @@ function validateEventInput(body, year, user) {
   }
   const course = String(body.course || "");
   if (!courses.includes(course)) throw new ApiError(400, "Curso inválido.");
+  // "Com aulas de": dia da semana (segunda a sábado) cujo horário o dia segue.
+  let classesOf = null;
+  if (config.classesOf && body.classesOf !== undefined && body.classesOf !== null && body.classesOf !== "") {
+    classesOf = Number(body.classesOf);
+    if (!Number.isInteger(classesOf) || classesOf < 1 || classesOf > 6) throw new ApiError(400, "Escolha um dia da semana de segunda a sábado em \"Com aulas de\".");
+  }
 
   let campus = String(body.campus || "");
   if (config.scope === "CAMPUS") {
@@ -118,6 +125,7 @@ function validateEventInput(body, year, user) {
     affectsSchoolDay: rules.canCountAsSchoolDay(type) && Boolean(body.affectsSchoolDay),
     campus,
     swapDate,
+    classesOf,
   };
 }
 

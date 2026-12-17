@@ -96,6 +96,9 @@ db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('created_at', dateti
 if (!db.prepare("PRAGMA table_info(events)").all().some((column) => column.name === "swap_date")) {
   db.exec("ALTER TABLE events ADD COLUMN swap_date TEXT");
 }
+if (!db.prepare("PRAGMA table_info(events)").all().some((column) => column.name === "classes_of")) {
+  db.exec("ALTER TABLE events ADD COLUMN classes_of INTEGER");
+}
 db.prepare("UPDATE events SET type = 'Feriado Estadual' WHERE type = 'Feriado Estadual/Local'").run();
 
 const userColumns = "email, role, campus, created_at AS createdAt, created_by AS createdBy";
@@ -189,14 +192,14 @@ function transaction(work) {
 const yearColumns = `id, start_date AS start, end_date AS end, base_published AS basePublished,
   final_published AS finalPublished, created_at AS createdAt, created_by AS createdBy`;
 const eventColumns = `id, type, title, start_date AS start, end_date AS end, scope, course, semester,
-  affects_school_day AS affectsSchoolDay, campus, swap_date AS swapDate, updated_by AS updatedBy, updated_at AS updatedAt`;
+  affects_school_day AS affectsSchoolDay, campus, swap_date AS swapDate, classes_of AS classesOf, updated_by AS updatedBy, updated_at AS updatedAt`;
 
 function toYear(row) {
   return row && { ...row, basePublished: Boolean(row.basePublished), finalPublished: Boolean(row.finalPublished) };
 }
 
 function toEvent(row) {
-  return row && { ...row, affectsSchoolDay: Boolean(row.affectsSchoolDay), swapDate: row.swapDate || null };
+  return row && { ...row, affectsSchoolDay: Boolean(row.affectsSchoolDay), swapDate: row.swapDate || null, classesOf: row.classesOf || null };
 }
 
 function listYears() {
@@ -209,8 +212,8 @@ function getYear(id) {
 
 function insertEventRow(yearId, event, by) {
   db.prepare(
-    `INSERT INTO events (id, year_id, type, title, start_date, end_date, scope, course, semester, affects_school_day, campus, swap_date, created_by, updated_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO events (id, year_id, type, title, start_date, end_date, scope, course, semester, affects_school_day, campus, swap_date, classes_of, created_by, updated_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     event.id || crypto.randomUUID(),
     yearId,
@@ -224,6 +227,7 @@ function insertEventRow(yearId, event, by) {
     event.affectsSchoolDay ? 1 : 0,
     event.campus || "",
     event.swapDate || null,
+    event.classesOf || null,
     by,
     by,
   );
@@ -272,9 +276,9 @@ function createEvent(yearId, event, by) {
 function updateEvent(yearId, id, event, by) {
   db.prepare(
     `UPDATE events SET type = ?, title = ?, start_date = ?, end_date = ?, scope = ?, course = ?, semester = ?,
-       affects_school_day = ?, campus = ?, swap_date = ?, updated_by = ?, updated_at = datetime('now')
+       affects_school_day = ?, campus = ?, swap_date = ?, classes_of = ?, updated_by = ?, updated_at = datetime('now')
      WHERE year_id = ? AND id = ?`,
-  ).run(event.type, event.title, event.start, event.end, event.scope, event.course || "", event.semester ?? null, event.affectsSchoolDay ? 1 : 0, event.campus || "", event.swapDate || null, by, yearId, id);
+  ).run(event.type, event.title, event.start, event.end, event.scope, event.course || "", event.semester ?? null, event.affectsSchoolDay ? 1 : 0, event.campus || "", event.swapDate || null, event.classesOf || null, by, yearId, id);
   return getEvent(yearId, id);
 }
 

@@ -141,7 +141,9 @@ test("conferência sem problemas", () => {
     ...boundaries(course, 1, "2027-02-08"),
     ...boundaries(course, 2, "2027-08-02"),
   ]);
-  assert.deepEqual(rules.reviewWarnings(complete), []);
+  // Graduação: 100 dias de segunda a sábado não dão 17 de cada (6 × 17 = 102); esses avisos são esperados.
+  const graduationWeekdays = /^Graduação \dº semestre: 16 aulas de /;
+  assert.deepEqual(rules.reviewWarnings(complete).filter((warning) => !graduationWeekdays.test(warning)), []);
 });
 
 test("tipos informativos (prazos, atividades, ajuste de horário) não alteram a contagem", () => {
@@ -192,4 +194,47 @@ test("Graduação: período de aulas marcado como dia letivo não vira domingo l
   assert.equal([...result.dates].some((date) => rules.weekday(date) === 0), false);
   assert.equal(result.dates.has("2027-02-13"), true, "sábado continua letivo na Graduação");
   assert.equal(rules.canCountAsSchoolDay(type), false);
+});
+
+test("Técnico: 100 dias seguidos dão 20 aulas de cada dia da semana", () => {
+  const distribution = rules.weekdayDistribution(tecnico1, "Técnico", 1);
+  assert.equal(distribution.ok, true);
+  assert.deepEqual(distribution.days.map((item) => item.count), [20, 20, 20, 20, 20]);
+});
+
+test("feriado numa segunda deixa 19 segundas; sábado letivo com aulas de segunda repõe", () => {
+  const holiday = { type: "Feriado Municipal", title: "Feriado", start: "2027-03-01", end: "2027-03-01", campus: "Coxim" };
+  assert.equal(rules.weekday(holiday.start), 1);
+  const withHoliday = [...tecnico1, holiday];
+  const missing = rules.weekdayDistribution(withHoliday, "Técnico", 1);
+  assert.equal(missing.days.find((item) => item.weekday === 1).count, 19);
+  assert.ok(rules.reviewWarnings(withHoliday).some((warning) => warning.includes("19 aulas de segunda-feira (faltam 1 para 20)")));
+
+  const saturday = { type: "Sábado Letivo", title: "Sábado", start: "2027-03-06", end: "2027-03-06", affectsSchoolDay: true, campus: "Coxim" };
+  const unassigned = rules.weekdayDistribution([...withHoliday, saturday], "Técnico", 1);
+  assert.deepEqual(unassigned.outside, [{ weekday: 6, count: 1 }], "sábado sem \"Com aulas de\" não conta para nenhum dia");
+  assert.ok(rules.reviewWarnings([...withHoliday, saturday]).some((warning) => warning.includes('sem "Com aulas de"')));
+
+  const fixed = rules.weekdayDistribution([...withHoliday, { ...saturday, classesOf: 1 }], "Técnico", 1);
+  assert.equal(fixed.ok, true);
+});
+
+test("ajuste de horário muda o dia da semana das aulas; reposição de troca segue o dia que saiu", () => {
+  const adjust = { type: "Ajuste de horário", title: "Quarta com aulas de sexta", start: "2027-03-03", end: "2027-03-03", classesOf: 5 };
+  const adjusted = rules.weekdayDistribution([...tecnico1, adjust], "Técnico", 1);
+  assert.equal(adjusted.days.find((item) => item.weekday === 3).count, 19);
+  assert.equal(adjusted.days.find((item) => item.weekday === 5).count, 21);
+
+  const swap = { type: "Troca de Dia Letivo", title: "Troca", start: "2027-03-01", end: "2027-03-01", swapDate: "2027-03-06" };
+  assert.equal(rules.weekdayDistribution([...tecnico1, swap], "Técnico", 1).ok, true, "sábado de reposição de uma segunda conta como segunda");
+  assert.equal(rules.classesWeekday([swap], "Técnico", "2027-03-06"), 1);
+  assert.equal(rules.classesWeekday([{ ...swap, classesOf: 4 }], "Técnico", "2027-03-06"), 4);
+});
+
+test("Graduação conta 17 de cada dia, sábado incluído", () => {
+  const graduacao = boundaries("Graduação", 1, "2027-02-08");
+  const distribution = rules.weekdayDistribution(graduacao, "Graduação", 1);
+  assert.equal(distribution.required, 17);
+  assert.deepEqual(distribution.days.map((item) => item.weekday), [1, 2, 3, 4, 5, 6]);
+  assert.equal(distribution.days.reduce((total, item) => total + item.count, 0), 100);
 });

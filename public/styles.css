@@ -1177,3 +1177,57 @@ nav .nav-link:focus-visible {
     text-overflow: ellipsis;
   }
 }
+
+/* Navegação entre meses: ‹ seletor › */
+.month-nav {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.month-nav button {
+  font-size: 18px;
+  line-height: 1;
+  min-width: 40px;
+}
+
+.month-nav button:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+/* Aulas por dia da semana (Seg a Sáb) */
+#monthWeekdays h3 {
+  font-size: 14px;
+  margin: 18px 0 8px;
+}
+
+.weekday-table {
+  table-layout: fixed;
+}
+
+.weekday-table th,
+.weekday-table td {
+  font-size: 12px;
+  padding: 6px 2px;
+  text-align: center;
+}
+
+.weekday-table thead th:first-child,
+.weekday-table tbody th {
+  width: 25%;
+}
+
+.weekday-table tbody th {
+  text-align: left;
+  white-space: nowrap;
+}
+
+.weekday-table td.count-off {
+  color: var(--red);
+  font-weight: 800;
+}
+
+.validation-card .weekday-table {
+  margin: 8px 0;
+}

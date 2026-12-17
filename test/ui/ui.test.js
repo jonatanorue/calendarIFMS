@@ -72,8 +72,20 @@ test.after(() => {
 
 test("Reitoria entra e o Dashboard mostra a validação dos semestres", { skip }, async () => {
   await loginAs("reitoria@ifms.edu.br");
-  assert.equal(await page.evaluate(`document.querySelectorAll("#validationSummary .validation-card").length`), 5);
+  // Dias letivos e aulas por dia da semana, para cada curso e semestre.
+  assert.equal(await page.evaluate(`document.querySelectorAll("#validationSummary .validation-card").length`), 8);
   assert.equal(await page.evaluate(`document.getElementById("yearFilter").selectedOptions[0].textContent`), "Ano letivo 2027/2028");
+});
+
+test("botões navegam pelos meses e o painel mostra as aulas por dia da semana", { skip }, async () => {
+  const month = () => page.evaluate(`document.getElementById("monthSelector").value`);
+  await page.evaluate(`document.getElementById("monthSelector").value = "0"; document.getElementById("monthSelector").dispatchEvent(new Event("change"))`);
+  assert.equal(await page.evaluate(`document.getElementById("previousMonth").disabled`), true, "não há mês antes do primeiro");
+  await page.evaluate(`document.getElementById("nextMonth").click()`);
+  assert.equal(await month(), "1");
+  await page.evaluate(`document.getElementById("previousMonth").click()`);
+  assert.equal(await month(), "0");
+  assert.equal(await page.evaluate(`document.querySelectorAll("#monthWeekdays .weekday-table").length > 0`), true);
 });
 
 test("importação: prévia aponta erros e duplicados e grava só as linhas prontas", { skip }, async () => {

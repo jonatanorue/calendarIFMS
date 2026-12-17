@@ -11,7 +11,10 @@ const calendarImport = (() => {
     semester: ["semestre"],
     affectsSchoolDay: ["conta como dia letivo", "dia letivo", "letivo"],
     swapDate: ["dia de reposicao", "dia de reposição", "reposicao", "reposição"],
+    classesOf: ["com aulas de", "aulas de", "horario de", "horário de"],
   };
+  // "Com aulas de": aceita "segunda", "segunda-feira" ou "seg" (sem acento também).
+  const weekdayNumbers = { seg: 1, segunda: 1, ter: 2, terca: 2, qua: 3, quarta: 3, qui: 4, quinta: 4, sex: 5, sexta: 5, sab: 6, sabado: 6 };
   // Nomes antigos ou variações comuns de tipo.
   const typeAliases = { "feriado estadual/local": "Feriado Estadual" };
 
@@ -146,7 +149,14 @@ const calendarImport = (() => {
       }
       const affectsSchoolDay = !config.alwaysNonSchoolDay && !config.swap && !config.informational && !options.boundaryTypes.includes(type) && ["sim", "s", "1", "x"].includes(normalize(cell(cells, "affectsSchoolDay")));
 
-      const event = { type, title, start, end, campus, course: course || "", semester, affectsSchoolDay, swapDate };
+      const classesText = normalize(cell(cells, "classesOf")).replace(/-feira$/, "");
+      let classesOf = null;
+      if (classesText && config.classesOf) {
+        classesOf = weekdayNumbers[classesText] || null;
+        if (!classesOf) errors.push(`"Com aulas de" inválido ("${cell(cells, "classesOf")}"); use segunda a sábado`);
+      }
+
+      const event = { type, title, start, end, campus, course: course || "", semester, affectsSchoolDay, swapDate, classesOf };
       const key = `${type}|${start}|${campus}|${normalize(title)}`;
       const duplicate = existingKeys.has(key);
       const repeated = !duplicate && seen.has(key);

@@ -7,6 +7,8 @@ const calendarRules = (() => {
   // addableByReitoria: tipos do campus que a Reitoria também pode incluir para um campus.
   // swap: troca de dia letivo; o dia do evento deixa de ser letivo e o swapDate passa a ser.
   // informational: só informa (prazos, atividades, ajuste de horário); não altera a contagem.
+  // classesOf: o dia pode seguir o horário de outro dia da semana ("Com aulas de"), para fechar
+  // a quantidade de cada dia da semana no semestre. Na troca, vale para o dia de reposição.
   const eventTypes = {
     "Férias Docentes": { color: "#facc15", scope: "REITORIA", alwaysNonSchoolDay: true },
     Planejamento: { color: "#f9a8d4", scope: "REITORIA", alwaysNonSchoolDay: true },
@@ -18,11 +20,11 @@ const calendarRules = (() => {
     "Início/Fim de aulas Graduação": { color: "#c2410c", scope: "REITORIA" },
     "Feriado Municipal": { color: "#4ade80", scope: "CAMPUS", alwaysNonSchoolDay: true, addableByReitoria: true },
     Recesso: { color: "#60a5fa", scope: "CAMPUS", alwaysNonSchoolDay: true },
-    "Sábado Letivo": { color: "#93c5fd", scope: "CAMPUS" },
-    "Troca de Dia Letivo": { color: "#bbf7d0", scope: "CAMPUS", swap: true },
+    "Sábado Letivo": { color: "#93c5fd", scope: "CAMPUS", classesOf: true },
+    "Troca de Dia Letivo": { color: "#bbf7d0", scope: "CAMPUS", swap: true, classesOf: true },
     "Fechamento de Diários": { color: "#c084fc", scope: "CAMPUS" },
     "Entrega de Notas": { color: "#a855f7", scope: "CAMPUS" },
-    "Ajuste de horário": { color: "#a7d9b2", scope: "CAMPUS", informational: true, addableByReitoria: true },
+    "Ajuste de horário": { color: "#a7d9b2", scope: "CAMPUS", informational: true, addableByReitoria: true, classesOf: true },
     "Prazo ou atividade": { color: "#cbd5e1", scope: "REITORIA", informational: true },
     "Atividade do campus": { color: "#e2e8f0", scope: "CAMPUS", informational: true },
   };
@@ -32,15 +34,20 @@ const calendarRules = (() => {
       boundaryType: "Início/Fim de aulas Técnicas",
       allowedWeekdays: [1, 2, 3, 4, 5],
       requiredDaysPerSemester: 100,
+      // Quantidade de cada dia da semana (de allowedWeekdays) em cada semestre.
+      requiredPerWeekday: 20,
     },
     Graduação: {
       boundaryType: "Início/Fim de aulas Graduação",
       allowedWeekdays: [1, 2, 3, 4, 5, 6],
       requiredDaysPerSemester: 100,
+      requiredPerWeekday: 17,
     },
   };
 
   const semesters = [1, 2];
+  const weekdayNames = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+  const weekdayShort = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
   const boundaryTypes = Object.values(courseRules).map((rule) => rule.boundaryType);
   const blockingTypes = ["Férias Docentes", "Planejamento", "Feriado Nacional", "Feriado Estadual", "Feriado Municipal", "Recesso", "Recesso institucional"];
   // Nomes antigos de tipos, convertidos ao ler dados gravados antes da mudança.
@@ -163,6 +170,41 @@ const calendarRules = (() => {
     return { total: dates.size, base, dates, start, end, removed, added };
   }
 
+  // Dia da semana cujo horário é dado numa data letiva: o "Com aulas de" de um ajuste de horário,
+  // sábado letivo ou reposição de troca; sem ele, a reposição segue o dia que deixou de ser letivo,
+  // e os demais dias seguem o próprio dia da semana.
+  function classesWeekday(events, course, date) {
+    let result = weekday(date);
+    events.forEach((event) => {
+      if (!eventTypes[event.type]?.classesOf || !appliesToCourse(event, course)) return;
+      if (eventTypes[event.type].swap) {
+        if (event.swapDate === date) result = event.classesOf || weekday(event.start);
+      } else if (event.classesOf && date >= event.start && date <= event.end) {
+        result = event.classesOf;
+      }
+    });
+    return result;
+  }
+
+  // Quantas aulas de cada dia da semana há num conjunto de datas letivas.
+  function weekdayCounts(events, course, dates) {
+    const counts = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
+    dates.forEach((date) => {
+      counts[classesWeekday(events, course, date)] += 1;
+    });
+    return counts;
+  }
+
+  // Distribuição do semestre: cada dia da semana do curso precisa de requiredPerWeekday aulas.
+  // "outside" são aulas em dias da semana que o curso não tem (ex.: sábado do Técnico sem "Com aulas de").
+  function weekdayDistribution(events, course, semester) {
+    const rule = courseRules[course];
+    const counts = weekdayCounts(events, course, countCourseSchoolDays(events, course, semester).dates);
+    const days = rule.allowedWeekdays.map((day) => ({ weekday: day, count: counts[day], diff: counts[day] - rule.requiredPerWeekday }));
+    const outside = [0, 1, 2, 3, 4, 5, 6].filter((day) => !rule.allowedWeekdays.includes(day) && counts[day]).map((day) => ({ weekday: day, count: counts[day] }));
+    return { required: rule.requiredPerWeekday, days, outside, ok: days.every((item) => item.diff === 0) && !outside.length };
+  }
+
   function courseSchoolDates(events, course) {
     return new Set(semesters.flatMap((semester) => [...countCourseSchoolDays(events, course, semester).dates]));
   }
@@ -180,6 +222,20 @@ const calendarRules = (() => {
       bounds.forEach((bound, index) => {
         if (!bound.start) warnings.push(`${course} ${semesters[index]}º semestre: falta cadastrar o início e o fim das aulas.`);
         else if (bound.start === bound.end) warnings.push(`${course} ${semesters[index]}º semestre: só há uma data de início/fim (${formatShort(bound.start)}). Cadastre as duas.`);
+      });
+      bounds.forEach((bound, index) => {
+        if (!bound.start || bound.start === bound.end) return;
+        const label = `${course} ${semesters[index]}º semestre`;
+        const distribution = weekdayDistribution(events, course, semesters[index]);
+        distribution.days
+          .filter((item) => item.diff)
+          .forEach((item) => {
+            const amount = Math.abs(item.diff);
+            warnings.push(`${label}: ${item.count} aulas de ${weekdayNames[item.weekday]} (${item.diff < 0 ? "faltam" : "sobram"} ${amount} para ${distribution.required}).`);
+          });
+        distribution.outside.forEach((item) =>
+          warnings.push(`${label}: ${item.count} dia(s) letivo(s) em ${weekdayNames[item.weekday]} sem "Com aulas de". Informe a qual dia da semana correspondem.`),
+        );
       });
       if (bounds[0].end && bounds[1].start && bounds[1].start <= bounds[0].end) {
         warnings.push(`${course}: o 2º semestre começa (${formatShort(bounds[1].start)}) antes de terminar o 1º (${formatShort(bounds[0].end)}).`);
@@ -295,6 +351,11 @@ const calendarRules = (() => {
     semesterBoundaries,
     countCourseSchoolDays,
     courseSchoolDates,
+    classesWeekday,
+    weekdayCounts,
+    weekdayDistribution,
+    weekdayNames,
+    weekdayShort,
     meetsSchoolDayRules,
     reviewWarnings,
     easterDate,

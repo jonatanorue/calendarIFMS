@@ -323,6 +323,15 @@ function renderFilters() {
     .map((month, index) => `<option value="${index}">${month.label} ${month.year}</option>`)
     .join("");
   monthSelector.value = String(state.selectedMonthIndex);
+  document.getElementById("previousMonth").disabled = state.selectedMonthIndex <= 0;
+  document.getElementById("nextMonth").disabled = state.selectedMonthIndex >= getAcademicMonths().length - 1;
+}
+
+function goToMonth(index) {
+  const last = getAcademicMonths().length - 1;
+  state.selectedMonthIndex = Math.min(Math.max(index, 0), last);
+  saveState();
+  render();
 }
 
 function renderMetrics() {
@@ -427,7 +436,9 @@ function eventTitle(event, { replacement = false, date = null } = {}) {
   if (calendarRules.isBoundary(event) && event.start !== event.end && date) {
     return `${event.title} (${date === event.start ? "início" : "fim"})`;
   }
-  if (!event.swapDate) return event.title;
+  const classes = event.classesOf ? ` · aulas de ${calendarRules.weekdayNames[event.classesOf]}` : "";
+  if (!event.swapDate) return `${event.title}${classes}`;
+  if (replacement) return `${event.title} (reposição de ${formatDate(event.start)})${classes}`;
   return replacement ? `${event.title} (reposição de ${formatDate(event.start)})` : `${event.title} → ${formatDate(event.swapDate)}`;
 }
 
@@ -462,6 +473,64 @@ function renderMonthTotals(monthEvents) {
     <dt>Eventos locais</dt><dd>${localEvents}</dd>
     <dt>Legenda</dt><dd><span class="day-badge tecnico">T</span> <span class="day-badge graduacao">G</span></dd>
   `;
+  renderMonthWeekdays(inMonth, monthStart, monthEnd);
+}
+
+// Aulas de cada dia da semana no mês e, nos semestres que passam pelo mês, o total do semestre
+// comparado ao exigido (Técnico: 20 de cada; Graduação: 17).
+function renderMonthWeekdays(inMonth, monthStart, monthEnd) {
+  const events = countingEvents();
+  const monthRows = Object.keys(courseRules).map((course) => ({
+    label: course === "Técnico" ? "Téc." : "Grad.",
+    title: course,
+    weekdays: courseRules[course].allowedWeekdays,
+    counts: calendarRules.weekdayCounts(events, course, [...courseSchoolDates(course)].filter(inMonth)),
+  }));
+  const semesterRows = Object.keys(courseRules).flatMap((course) =>
+    semesters
+      .filter((semester) => {
+        const bounds = getSemesterBoundaries(course, semester);
+        return bounds.start && bounds.start !== bounds.end && bounds.start <= monthEnd && bounds.end >= monthStart;
+      })
+      .map((semester) => {
+        const distribution = calendarRules.weekdayDistribution(events, course, semester);
+        return {
+          label: `${course === "Técnico" ? "Téc." : "Grad."} ${semester}º`,
+          title: `${course} · ${semester}º semestre`,
+          weekdays: courseRules[course].allowedWeekdays,
+          counts: Object.fromEntries(distribution.days.map((item) => [item.weekday, item.count])),
+          required: distribution.required,
+          outside: distribution.outside,
+        };
+      }),
+  );
+  document.getElementById("monthWeekdays").innerHTML = `
+    <h3>Aulas por dia da semana no mês</h3>
+    ${weekdayTable(monthRows)}
+    ${semesterRows.length ? `<h3>No semestre</h3>${weekdayTable(semesterRows)}<p class="hint">Em vermelho, o que difere do exigido: Técnico ${courseRules.Técnico.requiredPerWeekday} de cada dia; Graduação ${courseRules.Graduação.requiredPerWeekday}. Para corrigir, troque o dia letivo, use "Com aulas de" num ajuste de horário ou inclua um sábado letivo.</p>` : ""}`;
+}
+
+// Tabela Seg a Sáb; com "required", pinta de vermelho os valores diferentes do exigido.
+function weekdayTable(rows) {
+  const days = [1, 2, 3, 4, 5, 6];
+  const header = days.map((day) => `<th>${calendarRules.weekdayShort[day]}</th>`).join("");
+  const body = rows
+    .map((row) => {
+      const cells = days
+        .map((day) => {
+          if (!row.weekdays.includes(day)) {
+            const extra = row.counts[day] || 0;
+            return extra ? `<td class="count-off" title="Sem dia correspondente: informe &quot;Com aulas de&quot;">${extra}</td>` : "<td>–</td>";
+          }
+          const count = row.counts[day] || 0;
+          if (row.required === undefined) return `<td>${count}</td>`;
+          return `<td class="${count === row.required ? "count-ok" : "count-off"}" title="Exigido: ${row.required}">${count}</td>`;
+        })
+        .join("");
+      return `<tr><th${row.title ? ` title="${escapeHtml(row.title)}"` : ""}>${escapeHtml(row.label)}</th>${cells}</tr>`;
+    })
+    .join("");
+  return `<div><table class="weekday-table"><thead><tr><th></th>${header}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 function renderValidation() {
@@ -471,7 +540,10 @@ function renderValidation() {
       validationCard(`${course} - ${semesters[index]}º semestre`, result.total, courseRules[course].requiredDaysPerSemester, result.periodLabel, { course, semester: semesters[index] }),
     ),
   );
-  document.getElementById("validationSummary").innerHTML = [...semesterCards, weekdayCard("Distribuição semanal", counts.weekdays)].join("");
+  const weekdayCards = Object.keys(courseRules).flatMap((course) =>
+    semesters.map((semester) => weekdayCard(course, semester)),
+  );
+  document.getElementById("validationSummary").innerHTML = [...semesterCards, ...weekdayCards].join("");
 }
 
 function validationCard(title, actual, required, detail = "", target = null) {
@@ -487,10 +559,24 @@ function validationCard(title, actual, required, detail = "", target = null) {
   </div>`;
 }
 
-function weekdayCard(title, weekdays) {
+// Aulas de cada dia da semana no semestre, comparadas ao exigido para o curso.
+function weekdayCard(course, semester) {
+  const title = `<strong>${course} - ${semester}º semestre por dia da semana</strong>`;
+  const bounds = getSemesterBoundaries(course, semester);
+  if (!bounds.start || bounds.start === bounds.end) {
+    return `<div class="validation-card">${title}<p>Aparece quando o início e o fim das aulas estiverem cadastrados.</p></div>`;
+  }
+  const distribution = calendarRules.weekdayDistribution(countingEvents(), course, semester);
+  const counts = {
+    ...Object.fromEntries(distribution.outside.map((item) => [item.weekday, item.count])),
+    ...Object.fromEntries(distribution.days.map((item) => [item.weekday, item.count])),
+  };
+  const wrong = distribution.days.filter((item) => item.diff).length + distribution.outside.length;
+  const text = wrong ? `${wrong} dia(s) da semana fora de ${distribution.required}.` : `Regra atendida: ${distribution.required} de cada.`;
   return `<div class="validation-card">
-    <strong>${title}</strong>
-    <p>Seg ${weekdays[1]} · Ter ${weekdays[2]} · Qua ${weekdays[3]} · Qui ${weekdays[4]} · Sex ${weekdays[5]} · Sáb ${weekdays[6]}</p>
+    ${title}
+    ${weekdayTable([{ label: "Aulas", weekdays: courseRules[course].allowedWeekdays, counts, required: distribution.required }])}
+    <p>${text}</p>
   </div>`;
 }
 
@@ -498,13 +584,7 @@ function countSchoolDays() {
   const byCourse = Object.fromEntries(
     Object.keys(courseRules).map((course) => [course, semesters.map((semester) => countCourseSchoolDays(course, semester))]),
   );
-  const weekdays = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
-  const weekdayDates = new Set(Object.keys(courseRules).flatMap((course) => [...courseSchoolDates(course)]));
-  weekdayDates.forEach((date) => {
-    const weekday = new Date(`${date}T00:00:00`).getDay();
-    if (weekday >= 1 && weekday <= 6) weekdays[weekday] += 1;
-  });
-  return { byCourse, weekdays };
+  return { byCourse };
 }
 
 // Eventos que entram na contagem: os do campus escolhido, ou só a base quando "Todos os campi".
@@ -594,7 +674,7 @@ function csvCell(value) {
 
 function downloadCsv() {
   const label = academicYearLabel();
-  const rows = [["Ano letivo", "Campus", "Tipo", "Título", "Início", "Fim", "Dia de reposição", "Curso", "Semestre", "Conta como dia letivo", "Origem"]];
+  const rows = [["Ano letivo", "Campus", "Tipo", "Título", "Início", "Fim", "Dia de reposição", "Curso", "Semestre", "Conta como dia letivo", "Com aulas de", "Origem"]];
   scopedCampusEvents(false)
     .slice()
     .sort((first, second) => first.start.localeCompare(second.start))
@@ -610,6 +690,7 @@ function downloadCsv() {
         item.course || "Todos",
         item.semester ? `${item.semester}º` : "",
         item.affectsSchoolDay ? "Sim" : "Não",
+        item.classesOf ? calendarRules.weekdayNames[item.classesOf] : "",
         item.scope === "REITORIA" ? "Reitoria" : "Campus",
       ]);
     });
@@ -1149,6 +1230,7 @@ function openEventDialog(mode, date = year().calendar.start) {
   syncEventCampusField(fallbackCampus(eventTypes[types[0]].scope));
   document.getElementById("eventTitle").value = "";
   document.getElementById("eventSwapDate").value = "";
+  document.getElementById("eventClassesOf").value = "";
   setEventDateBounds();
   document.getElementById("eventStart").value = date;
   document.getElementById("eventEnd").value = date;
@@ -1173,6 +1255,7 @@ function openEditEventDialog(eventId) {
   syncEventCampusField(event.campus);
   document.getElementById("eventTitle").value = event.title;
   document.getElementById("eventSwapDate").value = event.swapDate || "";
+  document.getElementById("eventClassesOf").value = event.classesOf ? String(event.classesOf) : "";
   setEventDateBounds();
   document.getElementById("eventStart").value = event.start;
   document.getElementById("eventEnd").value = event.end;
@@ -1203,8 +1286,8 @@ async function mutate(path, options = {}) {
 }
 
 function eventBody(event, overrides = {}) {
-  const { type, title, start, end, course, semester, affectsSchoolDay, campus, swapDate } = { ...event, ...overrides };
-  return { type, title, start, end, course, semester, affectsSchoolDay, campus, swapDate };
+  const { type, title, start, end, course, semester, affectsSchoolDay, campus, swapDate, classesOf } = { ...event, ...overrides };
+  return { type, title, start, end, course, semester, affectsSchoolDay, campus, swapDate, classesOf };
 }
 
 function withReopenNotice(result, message) {
@@ -1239,6 +1322,7 @@ async function addEventFromForm(event) {
     semester: Number(document.getElementById("eventSemester").value),
     affectsSchoolDay: document.getElementById("eventAffectsSchoolDay").checked,
     campus: state.role === "CAMPUS" ? state.userCampus : document.getElementById("eventCampus").value,
+    classesOf: eventTypes[document.getElementById("eventType").value]?.classesOf ? document.getElementById("eventClassesOf").value || null : null,
   };
   const saved = editingEventId
     ? await mutate(`events/${encodeURIComponent(editingEventId)}`, { method: "PUT", body })
@@ -1505,6 +1589,8 @@ document.addEventListener("click", (event) => {
   if (action === "open-year" && can("init-calendar")) openYearDialog();
   if (action === "history") openHistory(event.target.dataset.campus);
   if (action === "close-history") document.getElementById("historyDialog").close();
+  if (action === "previous-month") goToMonth(state.selectedMonthIndex - 1);
+  if (action === "next-month") goToMonth(state.selectedMonthIndex + 1);
   if (action === "count-detail") openCountDetail(event.target.dataset.course, Number(event.target.dataset.semester));
   if (action === "close-count") document.getElementById("countDialog").close();
   if (action === "open-holidays" && can("reitoria-events")) openHolidayDialog();
@@ -1595,11 +1681,7 @@ document.getElementById("eventFilter").addEventListener("change", (event) => {
   saveState();
   render();
 });
-document.getElementById("monthSelector").addEventListener("change", (event) => {
-  state.selectedMonthIndex = Number(event.target.value);
-  saveState();
-  render();
-});
+document.getElementById("monthSelector").addEventListener("change", (event) => goToMonth(Number(event.target.value)));
 document.querySelectorAll('input[name="eventDateMode"]').forEach((input) => {
   input.addEventListener("change", updateDateMode);
 });
@@ -1875,6 +1957,9 @@ function updateSchoolDayCheckbox() {
   document.getElementById("eventDateModeField").hidden = swap;
   document.getElementById("eventSwapField").hidden = !swap;
   document.getElementById("eventSwapDate").required = swap;
+  // "Com aulas de": sábado letivo, ajuste de horário e reposição de troca podem seguir o horário de outro dia.
+  document.getElementById("eventClassesOfField").hidden = !eventTypes[type]?.classesOf;
+  document.getElementById("eventClassesOf").options[0].textContent = swap ? "Do dia que deixa de ser letivo" : "Do próprio dia";
   if (swap) {
     document.querySelector('input[name="eventDateMode"][value="single"]').checked = true;
     updateDateMode();
